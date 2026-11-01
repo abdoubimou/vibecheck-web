@@ -1,0 +1,45 @@
+/* VibeCheck Global Enterprise SAST Styling */
+
+:root {
+  --app-bg: #0D1117;
+  --app-panel: #161B22;
+  --app-card: #21262D;
+  --app-border: #30363D;
+  --app-active: #2A313C;
+}
+
+body {
+  background-color: var(--app-bg);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  letter-spacing: -0.01em;
+}
+
+pre, code, textarea, .font-mono {
+  font-family: Consolas, 'Liberation Mono', Menlo, Courier, monospace !important;
+}
+
+/* Custom Minimalist Scrollbars */
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+::-webkit-scrollbar-track {
+  background: var(--app-bg);
+}
+::-webkit-scrollbar-thumb {
+  background: var(--app-border);
+  border-radius: 2px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #484F58;
+}
+
+/* Gutter lines synchronisation */
+#editorGutter div {
+  line-height: 1.625rem;
+  height: 1.625rem;
+}
+
+#codeEditorArea {
+  line-height: 1.625rem;
+}

@@ -1,0 +1,7 @@
+.env
+node_modules/
+*.log
+
+vibecheck.db
+vibecheck.db-shm
+vibecheck.db-wal
