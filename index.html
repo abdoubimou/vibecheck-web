@@ -6,18 +6,18 @@
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
   <meta http-equiv="Pragma" content="no-cache">
   <meta http-equiv="Expires" content="0">
-  <title>VibeCheck — SAST Engine</title>
+  <title>VibeCheck SAST</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
     tailwind.config = {
       theme: {
         extend: {
           colors: {
-            app: { bg: '#0D1117', panel: '#161B22', card: '#21262D', border: '#30363D', active: '#2A313C' }
+            app: { bg: '#0d1117', panel: '#161b22', card: '#21262d', border: '#30363d', active: '#30363d' }
           },
           fontFamily: {
-            sans: ['Segoe UI', '-apple-system', 'BlinkMacSystemFont', 'Roboto', 'sans-serif'],
-            mono: ['Consolas', 'Monaco', 'Courier New', 'monospace']
+            sans: ['-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'Helvetica', 'Arial', 'sans-serif'],
+            mono: ['ui-monospace', 'SFMono-Regular', 'SF Mono', 'Menlo', 'Consolas', 'Liberation Mono', 'monospace']
           }
         }
       }
@@ -27,141 +27,96 @@
 </head>
 <body class="bg-app-bg text-slate-200 h-full flex flex-col font-sans overflow-hidden select-none">
 
-  <!-- ═══════════════════════════════════════════════════════════════════════════ -->
-  <!-- ── 1. ÉCRAN DE CONNEXION INITIAL (AUTH SCREEN) ────────────────────────── -->
-  <!-- ═══════════════════════════════════════════════════════════════════════════ -->
+  <!-- ── 1. ÉCRAN DE CONNEXION INITIAL ──────────────────────────────────────── -->
   <div id="authScreen" class="h-full flex flex-col items-center justify-center p-6 bg-app-bg z-50 overflow-y-auto">
-    <div class="w-full max-w-md space-y-6">
+    <div class="w-full max-w-sm space-y-4">
 
-      <!-- En-tête / Logo -->
-      <div class="text-center space-y-2">
-        <div class="inline-flex w-12 h-12 bg-slate-800 border border-slate-600 rounded-lg items-center justify-center font-mono font-bold text-blue-400 text-lg shadow-lg">
-          VC
-        </div>
-        <h1 class="text-2xl font-bold text-slate-100 tracking-tight">
-          Vibe<span class="text-blue-400">Check</span>
-        </h1>
-        <p class="text-xs text-slate-400 font-mono">SAST Engine v2.1 · Audit de Code & Sécurité OWASP</p>
-        <p class="text-xs text-slate-400 max-w-sm mx-auto leading-relaxed pt-1">
-          Analyse statique approfondie du code source, détection des vulnérabilités critiques et synthèse d'expertise IA.
-        </p>
+      <div class="border-b border-app-border pb-3">
+        <h1 class="text-base font-semibold text-slate-100">VibeCheck SAST</h1>
+        <p class="text-xs text-slate-400">Analyse statique de sécurité du code source (OWASP Top 10)</p>
       </div>
 
-      <!-- Carte de sélection d'authentification -->
-      <div class="bg-app-panel border border-app-border rounded-lg p-6 shadow-2xl space-y-4">
-        <div>
-          <h2 class="text-xs font-bold text-slate-300 uppercase tracking-wider mb-1">Accès à la plateforme</h2>
-          <p class="text-[11px] text-slate-400">Sélectionnez votre mode d'accès pour continuer.</p>
-        </div>
+      <div class="bg-app-panel border border-app-border rounded-tool p-4 space-y-3">
+        <div class="text-xs text-slate-300 font-medium">Authentification</div>
 
-        <!-- Option 1 : Connexion OAuth GitHub standard (Exigence 1) -->
-        <button id="btnAuthGitHub" class="w-full py-2.5 px-4 bg-slate-800 hover:bg-slate-700 text-white rounded border border-slate-600 font-medium text-xs flex items-center justify-center gap-2.5 transition shadow-sm group">
-          <svg class="w-4 h-4 fill-current text-white group-hover:scale-105 transition-transform" viewBox="0 0 24 24">
-            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0 0 24 12c0-6.63-5.37-12-12-12z"/>
-          </svg>
-          <span class="tracking-wide">Se connecter avec GitHub</span>
+        <button id="btnAuthGitHub" type="button" class="w-full py-2 px-3 bg-app-card hover:bg-slate-700 text-slate-100 rounded-tool border border-app-border text-xs font-medium text-center transition">
+          Connexion avec compte GitHub
         </button>
 
-        <!-- Séparateur sobre -->
-        <div class="flex items-center my-3">
+        <div class="flex items-center my-2">
           <div class="flex-1 border-t border-app-border"></div>
-          <span class="px-2 text-[10px] text-slate-500 font-mono uppercase">ou</span>
+          <span class="px-2 text-[11px] text-slate-500 font-mono">ou</span>
           <div class="flex-1 border-t border-app-border"></div>
         </div>
 
-        <!-- Option 2 : Continuer sans compte -->
-        <button id="btnAuthGuest" class="w-full py-2.5 px-4 bg-app-card hover:bg-slate-700/60 text-slate-200 rounded border border-app-border font-medium text-xs flex items-center justify-center gap-2 transition group">
-          <span>Continuer sans compte</span>
-          <span class="text-slate-400 group-hover:translate-x-0.5 transition-transform font-mono">→</span>
+        <button id="btnAuthGuest" type="button" class="w-full py-2 px-3 bg-app-bg hover:bg-app-card text-slate-300 hover:text-slate-100 rounded-tool border border-app-border text-xs text-center transition">
+          Continuer sans compte
         </button>
 
-        <!-- Note d'information -->
-        <p class="text-[10px] text-slate-400 text-center leading-relaxed pt-1">
-          Sans compte : session sécurisée temporaire avec import de fichiers locaux.
+        <p class="text-[11px] text-slate-500 pt-1">
+          Session locale temporaire permettant l'import direct et l'analyse de fichiers.
         </p>
       </div>
 
-      <!-- Garanties & Fonctionnalités -->
-      <div class="grid grid-cols-3 gap-2 text-center text-[10px] font-mono text-slate-400">
-        <div class="p-2 bg-app-panel/60 border border-app-border/60 rounded">
-          <span class="text-slate-300 block font-bold">OWASP Top 10</span>
-          Audit statique local
-        </div>
-        <div class="p-2 bg-app-panel/60 border border-app-border/60 rounded">
-          <span class="text-slate-300 block font-bold">Gemini AI</span>
-          Backend sécurisé
-        </div>
-        <div class="p-2 bg-app-panel/60 border border-app-border/60 rounded">
-          <span class="text-slate-300 block font-bold">Rapports</span>
-          Export horodaté
-        </div>
+      <div class="border border-app-border p-3 text-[11px] text-slate-400 space-y-1 font-mono rounded-tool">
+        <div class="flex justify-between"><span>Moteur</span><span class="text-slate-300">Heuristique local</span></div>
+        <div class="flex justify-between"><span>Couverture</span><span class="text-slate-300">OWASP Top 10</span></div>
+        <div class="flex justify-between"><span>Export</span><span class="text-slate-300">SARIF 2.1.0 et HTML</span></div>
       </div>
 
     </div>
   </div>
 
 
-  <!-- ═══════════════════════════════════════════════════════════════════════════ -->
-  <!-- ── 2. TABLEAU DE BORD PRINCIPAL (APP SCREEN) ──────────────────────────── -->
-  <!-- ═══════════════════════════════════════════════════════════════════════════ -->
+  <!-- ── 2. TABLEAU DE BORD PRINCIPAL ────────────────────────────────────────── -->
   <div id="appScreen" class="h-full flex flex-col hidden overflow-hidden">
 
-    <!-- ── HEADER ÉPURÉ DU TABLEAU DE BORD ─────────────────────────────────── -->
-    <header class="h-12 bg-app-panel border-b border-app-border px-4 flex items-center justify-between flex-shrink-0 z-20">
+    <!-- En-tête principal -->
+    <header class="h-11 bg-app-panel border-b border-app-border px-4 flex items-center justify-between flex-shrink-0 z-20">
       <div class="flex items-center gap-3">
-        <div class="w-6 h-6 bg-slate-800 border border-slate-600 rounded flex items-center justify-center font-mono font-bold text-blue-400 text-[10px]">VC</div>
-        <div>
-          <span class="font-bold text-slate-100 text-sm tracking-wide">Vibe<span class="text-blue-400">Check</span></span>
-          <span class="text-[10px] text-slate-400 block -mt-0.5 font-mono">SAST Engine v2.1</span>
-        </div>
+        <span class="font-semibold text-slate-100 text-xs tracking-tight">VibeCheck SAST</span>
+        <span class="text-[11px] text-slate-500 border-l border-app-border pl-3">Plateforme d'audit de sécurité</span>
       </div>
 
-      <!-- Actions du header : Déconnexion/Retour & Importer un fichier -->
       <div class="flex items-center gap-2">
-        <button id="btnHeaderBack" class="text-xs px-2.5 py-1.5 bg-app-card hover:bg-slate-700 text-slate-300 rounded border border-app-border transition flex items-center gap-1 font-mono" title="Déconnexion stricte et retour à la page de login">
-          <span>←</span>
-          <span>Déconnexion</span>
+        <button id="btnHeaderBack" type="button" class="text-xs px-2.5 py-1 bg-app-card hover:bg-slate-700 text-slate-300 rounded-tool border border-app-border transition font-mono" title="Déconnexion de la session">
+          Déconnexion
         </button>
-        <label class="text-xs px-3 py-1.5 bg-blue-700 hover:bg-blue-600 text-white rounded font-medium transition cursor-pointer flex items-center gap-1.5 shadow-sm">
+        <label class="text-xs px-2.5 py-1 bg-blue-600 hover:bg-blue-500 text-white rounded-tool font-medium transition cursor-pointer">
           <input type="file" id="inputLocalFile" class="hidden" accept=".js,.py,.php,.java,.ts,.go,.c,.cpp,.html">
           <span>Importer un fichier</span>
         </label>
       </div>
     </header>
 
-    <!-- ── CORPS ──────────────────────────────────────────────────────────── -->
+    <!-- Corps de l'application -->
     <div class="flex-1 flex overflow-hidden">
 
-      <!-- ── SIDEBAR ────────────────────────────────────────────────────── -->
-      <aside class="w-72 bg-app-panel border-r border-app-border flex flex-col flex-shrink-0">
+      <!-- Barre latérale -->
+      <aside class="w-64 bg-app-panel border-r border-app-border flex flex-col flex-shrink-0">
 
-        <!-- Section GitHub dynamique (selon connexion OAuth) -->
+        <!-- Statut d'authentification -->
         <div class="p-3 border-b border-app-border space-y-2">
-          <!-- Entête dynamique : Icône ou Avatar utilisateur GitHub -->
-          <div id="sidebarGitHubHeader" class="flex items-center justify-between min-h-[22px]">
-            <!-- Rendu dynamiquement dans app.js -->
+          <div id="sidebarGitHubHeader" class="flex items-center justify-between text-xs">
+            <!-- Dynamique -->
           </div>
 
-          <!-- Sélecteur rapide des dépôts du compte connecté -->
           <div id="userReposContainer" class="hidden space-y-1">
             <div class="flex items-center justify-between">
-              <span class="text-[10px] text-slate-300 font-bold uppercase tracking-wider">Vos Dépôts</span>
-              <span id="repoCountBadge" class="text-[9px] text-blue-400 font-mono"></span>
+              <span class="text-[11px] text-slate-400 font-medium">Dépôts disponibles</span>
+              <span id="repoCountBadge" class="text-[10px] text-slate-500 font-mono"></span>
             </div>
-            <select id="selectUserRepo" class="w-full px-2 py-1.5 bg-app-bg border border-app-border rounded text-xs text-white focus:outline-none focus:border-blue-500 font-mono">
-              <option value="">-- Choisir un de vos dépôts --</option>
+            <select id="selectUserRepo" class="w-full px-2 py-1 bg-app-bg border border-app-border rounded-tool text-xs text-slate-200 focus:outline-none font-mono">
+              <option value="">Sélectionner un dépôt</option>
             </select>
           </div>
 
-          <!-- Saisie d'un dépôt (ou tiers) -->
           <div class="space-y-1">
-            <div class="flex items-center justify-between">
-              <span class="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Ou saisir un dépôt</span>
-            </div>
-            <div class="flex gap-1.5">
-              <input type="text" id="inputRepoUrl" placeholder="owner/repository"
-                class="flex-1 px-2 py-1.5 bg-app-bg border border-app-border rounded text-xs text-white placeholder-slate-500 focus:outline-none focus:border-blue-500 font-mono">
-              <button id="btnFetchRepo" class="px-3 py-1.5 bg-app-card hover:bg-slate-700 text-slate-200 border border-app-border rounded text-xs font-medium transition flex-shrink-0">
+            <span class="text-[11px] text-slate-400 font-medium block">Dépôt distant</span>
+            <div class="flex gap-1">
+              <input type="text" id="inputRepoUrl" placeholder="propriétaire/nom"
+                class="flex-1 px-2 py-1 bg-app-bg border border-app-border rounded-tool text-xs text-slate-200 placeholder-slate-600 focus:outline-none font-mono">
+              <button id="btnFetchRepo" type="button" class="px-2.5 py-1 bg-app-card hover:bg-slate-700 text-slate-300 border border-app-border rounded-tool text-xs font-medium transition flex-shrink-0">
                 Charger
               </button>
             </div>
@@ -170,190 +125,230 @@
 
         <!-- Explorateur de fichiers -->
         <div class="flex-1 flex flex-col overflow-hidden border-b border-app-border">
-          <div class="px-3 py-2 border-b border-app-border flex justify-between items-center">
-            <span class="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Explorateur</span>
-            <span id="repoFileCount" class="text-[10px] text-slate-400 font-mono">0 fichier</span>
+          <div class="px-3 py-1.5 border-b border-app-border flex justify-between items-center bg-app-bg">
+            <span class="text-[11px] font-medium text-slate-400">Explorateur</span>
+            <span id="repoFileCount" class="text-[10px] text-slate-500 font-mono">0 fichier</span>
           </div>
-          <div id="fileTreeContainer" class="flex-1 overflow-y-auto text-xs font-mono divide-y divide-app-border/30">
-            <div class="px-3 py-3 text-slate-400 text-[11px]">Aucun fichier chargé.</div>
+          <div id="fileTreeContainer" class="flex-1 overflow-y-auto text-xs font-mono divide-y divide-app-border/40">
+            <div class="px-3 py-2 text-slate-500 text-[11px]">Aucun fichier chargé</div>
           </div>
         </div>
 
-        <!-- Historique des analyses -->
+        <!-- Historique -->
         <div class="flex-none border-b border-app-border">
-          <div class="px-3 py-2 border-b border-app-border flex justify-between items-center">
-            <span class="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Historique</span>
-            <button id="btnClearHistory" class="text-[10px] text-slate-400 hover:text-red-400 transition font-mono">Effacer</button>
+          <div class="px-3 py-1.5 border-b border-app-border flex justify-between items-center bg-app-bg">
+            <span class="text-[11px] font-medium text-slate-400">Historique</span>
+            <button id="btnClearHistory" type="button" class="text-[10px] text-slate-500 hover:text-slate-300 font-mono">Effacer</button>
           </div>
-          <div id="historyList" class="max-h-36 overflow-y-auto divide-y divide-app-border/30 text-[11px] font-mono">
-            <div class="px-3 py-2 text-slate-400">Aucune analyse sauvegardée.</div>
+          <div id="historyList" class="max-h-32 overflow-y-auto divide-y divide-app-border/40 text-[11px] font-mono">
+            <div class="px-3 py-2 text-slate-500">Aucune analyse enregistrée</div>
           </div>
         </div>
 
-        <!-- Métriques de Qualité -->
-        <div class="p-3 bg-app-card flex-shrink-0">
-          <div class="flex justify-between items-center mb-2">
-            <span class="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Métriques</span>
-            <span id="badgeGlobalRisk" class="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700 uppercase">—</span>
+        <!-- Métriques -->
+        <div class="p-3 bg-app-bg flex-shrink-0 space-y-2">
+          <div class="flex justify-between items-center text-xs">
+            <span class="text-slate-400 font-medium">Évaluation</span>
+            <span id="badgeGlobalRisk" class="text-[11px] font-mono font-medium px-1.5 py-0.5 rounded-tool border border-app-border text-slate-400">Non analysé</span>
           </div>
           <div class="grid grid-cols-2 gap-2 text-xs font-mono">
-            <div class="bg-app-panel p-2 rounded border border-app-border">
-              <span class="text-slate-400 text-[10px] block uppercase font-bold tracking-wider mb-0.5">Sécurité</span>
-              <span id="scoreOwasp" class="text-sm font-bold text-slate-400">— / 100</span>
+            <div class="bg-app-panel p-2 border border-app-border rounded-tool">
+              <span class="text-slate-500 text-[10px] block font-sans">Sécurité</span>
+              <span id="scoreOwasp" class="text-xs font-semibold text-slate-300">100 / 100</span>
             </div>
-            <div class="bg-app-panel p-2 rounded border border-app-border">
-              <span class="text-slate-400 text-[10px] block uppercase font-bold tracking-wider mb-0.5">Performance</span>
-              <span id="scorePerf" class="text-sm font-bold text-slate-400">— / 100</span>
+            <div class="bg-app-panel p-2 border border-app-border rounded-tool">
+              <span class="text-slate-500 text-[10px] block font-sans">Performance</span>
+              <span id="scorePerf" class="text-xs font-semibold text-slate-300">100 / 100</span>
             </div>
+          </div>
+          <div id="scoreTransitionBox" class="text-[11px] font-mono text-slate-400 border border-app-border p-1.5 bg-app-panel rounded-tool text-center hidden">
+            <span id="scoreTransitionText">Score : 100</span>
           </div>
         </div>
       </aside>
 
-      <!-- ── ZONE PRINCIPALE ────────────────────────────────────────────── -->
+      <!-- Zone principale -->
       <main class="flex-1 flex flex-col overflow-hidden bg-app-bg">
 
-        <!-- Barre d'onglets (Le bouton "Corriger" a été déplacé en bas comme demandé) -->
+        <!-- Barre d'onglets et actions -->
         <div class="h-10 bg-app-panel border-b border-app-border px-4 flex items-center justify-between flex-shrink-0 text-xs">
           <div class="flex items-center gap-1">
-            <button id="tabReport" class="tab-btn tab-active py-2 px-3 border-b-2 border-blue-500 text-blue-400 font-medium transition">Rapport d'Audit</button>
-            <button id="tabEditor" class="tab-btn py-2 px-3 border-b-2 border-transparent text-slate-400 hover:text-slate-200 font-medium transition">Éditeur Source</button>
+            <button id="tabReport" type="button" class="tab-btn tab-active py-2 px-3 border-b-2 border-blue-500 text-slate-100 font-medium">Rapport</button>
+            <button id="tabEditor" type="button" class="tab-btn py-2 px-3 border-b-2 border-transparent text-slate-400 hover:text-slate-200">Éditeur</button>
           </div>
-          <div class="flex items-center gap-2">
-            <button id="btnDownloadReport" class="px-3 py-1 bg-app-card hover:bg-slate-700 text-slate-200 rounded border border-app-border text-xs font-medium transition">Exporter Rapport</button>
-            <button id="btnDownload"       class="px-3 py-1 bg-app-card hover:bg-slate-700 text-slate-200 rounded border border-app-border text-xs font-medium transition">Télécharger code</button>
+          <div class="flex items-center gap-1.5">
+            <button id="btnDownloadReport" type="button" class="px-2 py-1 bg-app-card hover:bg-slate-700 text-slate-300 rounded-tool border border-app-border text-xs">Export HTML</button>
+            <button id="btnDownloadSarif"  type="button" class="px-2 py-1 bg-app-card hover:bg-slate-700 text-slate-300 rounded-tool border border-app-border text-xs">Export SARIF</button>
+            <button id="btnDownload"       type="button" class="px-2 py-1 bg-app-card hover:bg-slate-700 text-slate-300 rounded-tool border border-app-border text-xs">Télécharger</button>
           </div>
         </div>
 
         <!-- ── VUE RAPPORT ────────────────────────────────────────────── -->
-        <div id="viewReport" class="flex-1 overflow-y-auto p-5 space-y-4">
+        <div id="viewReport" class="flex-1 overflow-y-auto p-4 space-y-3">
 
-          <!-- État initial vide -->
-          <div id="emptyState" class="flex flex-col items-center justify-center py-20 text-center">
-            <div class="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-3">Aucune analyse active</div>
-            <p class="text-xs text-slate-400 max-w-xs">Importez un fichier local ou chargez un dépôt GitHub pour lancer une analyse statique.</p>
-          </div>
+          <!-- Contrôle segmenté : Choix du mode et Sélecteur de rigueur -->
+          <div id="missionSelectorPanel" class="bg-app-panel border border-app-border rounded-tool p-3 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <!-- Mode en contrôle segmenté -->
+              <div class="flex items-center gap-2">
+                <span class="text-xs text-slate-400 font-medium">Mode</span>
+                <div class="segmented-control" id="modeSegmentedControl">
+                  <button type="button" class="segmented-btn active" data-mode="analyser">Analyse</button>
+                  <button type="button" class="segmented-btn" data-mode="optimiser">Optimisation</button>
+                  <button type="button" class="segmented-btn" data-mode="durcir">Remédiation</button>
+                </div>
+              </div>
 
-          <!-- Diagramme de synthèse (caché initialement) -->
-          <div id="severityChart" class="hidden bg-app-panel border border-app-border rounded p-4">
-            <div class="flex items-center justify-between mb-3 border-b border-app-border pb-2">
-              <h3 class="text-[11px] font-bold text-slate-300 uppercase tracking-wider">Répartition des Findings</h3>
-              <span id="chartTotalLabel" class="text-[10px] text-slate-400 font-mono"></span>
-            </div>
-            <!-- Barres de sévérité -->
-            <div class="space-y-2.5">
-              <div class="flex items-center gap-3 text-[11px]">
-                <span class="w-14 text-right font-mono text-red-400 font-bold">CRITIQUE</span>
-                <div class="flex-1 h-4 bg-app-bg rounded overflow-hidden border border-app-border/50">
-                  <div id="barCritique" class="h-full bg-red-600 rounded transition-all duration-500" style="width:0%"></div>
+              <!-- Rigueur à 3 positions -->
+              <div class="flex items-center gap-2">
+                <span class="text-xs text-slate-400 font-medium">Niveau de rigueur</span>
+                <div class="segmented-control" id="rigorSegmentedControl">
+                  <button type="button" class="segmented-btn" data-rigor="rapide">Rapide (règles seules)</button>
+                  <button type="button" class="segmented-btn active" data-rigor="standard">Standard (règles, AST et Gemini)</button>
+                  <button type="button" class="segmented-btn" data-rigor="approfondi">Approfondi (double passe, seuil de confiance abaissé)</button>
                 </div>
-                <span id="countCritique" class="w-6 text-right text-red-400 font-mono font-bold">0</span>
               </div>
-              <div class="flex items-center gap-3 text-[11px]">
-                <span class="w-14 text-right font-mono text-orange-400 font-bold">ÉLEVÉ</span>
-                <div class="flex-1 h-4 bg-app-bg rounded overflow-hidden border border-app-border/50">
-                  <div id="barEleve" class="h-full bg-orange-500 rounded transition-all duration-500" style="width:0%"></div>
-                </div>
-                <span id="countEleve" class="w-6 text-right text-orange-400 font-mono font-bold">0</span>
-              </div>
-              <div class="flex items-center gap-3 text-[11px]">
-                <span class="w-14 text-right font-mono text-amber-400 font-bold">MOYEN</span>
-                <div class="flex-1 h-4 bg-app-bg rounded overflow-hidden border border-app-border/50">
-                  <div id="barMoyen" class="h-full bg-amber-500 rounded transition-all duration-500" style="width:0%"></div>
-                </div>
-                <span id="countMoyen" class="w-6 text-right text-amber-400 font-mono font-bold">0</span>
-              </div>
-              <div class="flex items-center gap-3 text-[11px]">
-                <span class="w-14 text-right font-mono text-blue-400 font-bold">FAIBLE</span>
-                <div class="flex-1 h-4 bg-app-bg rounded overflow-hidden border border-app-border/50">
-                  <div id="barFaible" class="h-full bg-blue-500 rounded transition-all duration-500" style="width:0%"></div>
-                </div>
-                <span id="countFaible" class="w-6 text-right text-blue-400 font-mono font-bold">0</span>
+
+              <!-- Action de lancement -->
+              <div class="flex items-center gap-2">
+                <span id="missionCurrentFileBadge" class="text-[11px] font-mono text-slate-400 truncate max-w-[180px]">Aucun fichier chargé</span>
+                <button id="btnStartMission" type="button" class="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-tool text-xs font-medium transition">
+                  <span id="btnStartMissionText">Lancer l'analyse</span>
+                </button>
               </div>
             </div>
-            <!-- Résumé textuel -->
-            <div id="chartSummaryText" class="mt-3 text-[10px] text-slate-400 font-mono border-t border-app-border/50 pt-2"></div>
           </div>
 
-          <!-- Bloc Performance (caché initialement) -->
-          <div id="perfCard" class="hidden bg-app-panel border border-app-border rounded p-4">
-            <div class="flex items-center justify-between border-b border-app-border pb-3 mb-3">
+          <!-- Barre de progression fine réelle (SSE) -->
+          <div id="scanProgressPanel" class="hidden border border-app-border bg-app-panel p-3 space-y-2 rounded-tool">
+            <div class="flex items-center justify-between text-xs font-mono">
+              <div class="flex items-center gap-2 min-w-0">
+                <span class="status-running font-semibold">En cours</span>
+                <span class="text-slate-500">:</span>
+                <span id="scanStepName" class="text-slate-300 truncate">Initialisation</span>
+              </div>
+              <div class="flex items-center gap-3 flex-shrink-0">
+                <span id="scanLiveFindingsCount" class="text-slate-400">0 vulnérabilité trouvée</span>
+                <span id="scanPercentText" class="font-semibold text-slate-200">0%</span>
+                <button id="btnCancelScan" type="button" class="px-2 py-0.5 border border-app-border hover:bg-app-card text-slate-300 hover:text-white rounded-tool text-xs transition">
+                  Annuler
+                </button>
+              </div>
+            </div>
+            <div class="progress-bar-track">
+              <div id="scanProgressBarFill" class="progress-bar-fill"></div>
+            </div>
+          </div>
+
+          <!-- Zone de dépôt et import rapide -->
+          <div id="dropZone" class="border border-dashed border-app-border p-4 text-center rounded-tool bg-app-panel text-xs text-slate-400 space-y-1 transition cursor-pointer hover:border-slate-500">
+            <div class="text-slate-300 font-medium">Déposer un fichier source ici, ou coller du code (Ctrl+V)</div>
+            <div class="text-[11px] text-slate-500 font-mono">Formats pris en charge : .js, .py, .php, .java, .ts, .go (max 1 Mo)</div>
+          </div>
+
+          <!-- État initial -->
+          <div id="emptyState" class="border border-app-border p-4 text-center text-slate-500 text-xs rounded-tool bg-app-panel">
+            Sélectionnez un fichier dans l'explorateur ou déposez-en un, puis cliquez sur « Lancer l'analyse ».
+          </div>
+
+          <!-- Tableau de répartition par sévérité -->
+          <div id="severityChart" class="hidden bg-app-panel border border-app-border rounded-tool p-3 space-y-2">
+            <div class="flex items-center justify-between text-xs border-b border-app-border pb-1.5">
+              <span class="font-semibold text-slate-300">Répartition par sévérité</span>
+              <span id="chartTotalLabel" class="text-[11px] text-slate-400 font-mono">0 résultat</span>
+            </div>
+            <table class="findings-table font-mono">
+              <thead>
+                <tr>
+                  <th class="w-28">Sévérité</th>
+                  <th>Occurrences</th>
+                  <th class="w-16 text-right">Total</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><span class="badge-critique rounded-tool">Critique</span></td>
+                  <td><div class="h-1.5 bg-app-bg border border-app-border rounded-tool"><div id="barCritique" class="h-full bg-red-600" style="width:0%"></div></div></td>
+                  <td id="countCritique" class="text-right text-red-400 font-semibold">0</td>
+                </tr>
+                <tr>
+                  <td><span class="badge-eleve rounded-tool">Élevé</span></td>
+                  <td><div class="h-1.5 bg-app-bg border border-app-border rounded-tool"><div id="barEleve" class="h-full bg-orange-500" style="width:0%"></div></div></td>
+                  <td id="countEleve" class="text-right text-orange-400 font-semibold">0</td>
+                </tr>
+                <tr>
+                  <td><span class="badge-moyen rounded-tool">Moyen</span></td>
+                  <td><div class="h-1.5 bg-app-bg border border-app-border rounded-tool"><div id="barMoyen" class="h-full bg-amber-500" style="width:0%"></div></div></td>
+                  <td id="countMoyen" class="text-right text-amber-400 font-semibold">0</td>
+                </tr>
+                <tr>
+                  <td><span class="badge-faible rounded-tool">Faible</span></td>
+                  <td><div class="h-1.5 bg-app-bg border border-app-border rounded-tool"><div id="barFaible" class="h-full bg-slate-500" style="width:0%"></div></div></td>
+                  <td id="countFaible" class="text-right text-slate-400 font-semibold">0</td>
+                </tr>
+              </tbody>
+            </table>
+            <div id="chartSummaryText" class="text-[11px] text-slate-400 font-mono pt-1"></div>
+          </div>
+
+          <!-- Tableau de Performance & Qualité -->
+          <div id="perfCard" class="hidden bg-app-panel border border-app-border rounded-tool p-3 space-y-2">
+            <div class="flex items-center justify-between border-b border-app-border pb-1.5">
               <div>
-                <h3 class="text-[11px] font-bold text-slate-300 uppercase tracking-wider">Diagnostic de Qualité & Performance</h3>
-                <p class="text-[10px] text-slate-400 mt-0.5">Doublons, indentation, lignes vides excessives.</p>
+                <span class="text-xs font-semibold text-slate-300">Diagnostic de qualité du code</span>
+                <span class="text-[11px] text-slate-500 ml-2">Doublons, indentation et lignes vides</span>
               </div>
-              <button id="btnCleanCode" class="text-xs px-2.5 py-1 bg-app-card hover:bg-slate-700 text-slate-200 rounded border border-app-border font-medium transition">
+              <button id="btnCleanCode" type="button" class="text-xs px-2 py-0.5 bg-app-card hover:bg-slate-700 text-slate-300 rounded-tool border border-app-border">
                 Optimiser
               </button>
             </div>
-            <div id="perfDetailsList" class="space-y-1.5 text-xs font-mono"></div>
+            <div id="perfDetailsList" class="space-y-1 text-xs font-mono"></div>
           </div>
 
-          <!-- Findings de Sécurité (caché initialement) -->
-          <div id="vulnSection" class="hidden space-y-2.5">
-            <div class="flex items-center justify-between">
-              <h3 class="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Findings de Sécurité</h3>
+          <!-- Tableau dense des résultats de détection -->
+          <div id="vulnSection" class="hidden space-y-2">
+            <div class="flex items-center justify-between text-xs">
+              <span class="font-semibold text-slate-300">Vulnérabilités détectées</span>
               <div class="flex items-center gap-2">
                 <span id="vulnSummaryCount" class="text-[11px] text-slate-400 font-mono"></span>
-                <button id="btnExpandAll"   class="text-[10px] text-slate-400 hover:text-slate-300 font-mono border border-app-border rounded px-2 py-0.5 transition">Tout déplier</button>
-                <button id="btnCollapseAll" class="text-[10px] text-slate-400 hover:text-slate-300 font-mono border border-app-border rounded px-2 py-0.5 transition">Tout replier</button>
+                <button id="btnExpandAll" type="button" class="text-[11px] text-slate-400 hover:text-slate-200 border border-app-border rounded-tool px-2 py-0.5">Tout afficher</button>
+                <button id="btnCollapseAll" type="button" class="text-[11px] text-slate-400 hover:text-slate-200 border border-app-border rounded-tool px-2 py-0.5">Tout replier</button>
               </div>
             </div>
-            <div id="vulnListContainer" class="space-y-2"></div>
+            <div id="vulnListContainer" class="border border-app-border bg-app-panel rounded-tool overflow-hidden">
+              <!-- Liste / Tableau dynamique rendu dans app.js -->
+            </div>
           </div>
 
-          <!-- Synthèse Gemini IA (caché initialement) -->
-          <div id="aiSummaryBox" class="hidden bg-app-panel border border-app-border rounded p-4">
-            <div class="flex items-center justify-between border-b border-app-border pb-2 mb-3">
-              <span class="text-[11px] font-bold text-blue-400 uppercase tracking-wider">Synthèse Gemini AI (Schéma Structuré)</span>
-              <button id="btnAskAi" class="text-xs px-2.5 py-1 bg-app-card hover:bg-slate-700 text-slate-300 rounded border border-app-border transition">
+          <!-- Synthèse Gemini AI -->
+          <div id="aiSummaryBox" class="hidden bg-app-panel border border-app-border rounded-tool p-3 space-y-2">
+            <div class="flex items-center justify-between border-b border-app-border pb-1.5">
+              <span class="text-xs font-semibold text-slate-300">Synthèse d'analyse Gemini</span>
+              <button id="btnAskAi" type="button" class="text-xs px-2 py-0.5 bg-app-card hover:bg-slate-700 text-slate-300 rounded-tool border border-app-border">
                 Générer
               </button>
             </div>
-            <div id="aiSummaryText" class="text-xs text-slate-300 leading-relaxed whitespace-pre-wrap">
-              Cliquez sur "Générer" pour obtenir une synthèse d'expertise.
+            <div id="aiSummaryText" class="text-xs text-slate-400 leading-relaxed font-mono whitespace-pre-wrap">
+              Cliquez sur « Générer » pour obtenir une analyse complémentaire.
             </div>
           </div>
 
-          <!-- ── BLOC DE VALIDATION DE CORRECTION SÉCURISÉE (Exigence 3) ──── -->
-          <div id="fixConfirmationSection" class="hidden bg-app-panel border-2 border-emerald-900/60 rounded-lg p-5 space-y-4 shadow-xl">
-            <div class="flex items-start justify-between gap-4">
-              <div class="space-y-1">
-                <div class="flex items-center gap-2">
-                  <span class="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                  <h4 class="text-xs font-bold text-emerald-400 uppercase tracking-wider font-mono">Plan de Remédiation & Correction Automatique</h4>
-                </div>
-                <p class="text-xs text-slate-200 font-medium">
-                  VibeCheck a préparé des correctifs de sécurité prêts à être appliqués sur votre code source.
-                </p>
-                <p class="text-[11px] text-slate-400 leading-relaxed">
-                  Cette opération sécurise les requêtes concaténées (SQLi), échappe les affichages dynamiques (XSS), externalise les secrets en variables d'environnement, désactive le mode debug et ajoute les protections de cookies et de traçabilité.
-                </p>
-              </div>
-              <div id="fixSummaryCount" class="text-right flex-shrink-0 bg-app-bg px-3 py-2 rounded border border-emerald-900/40">
-                <span class="text-lg font-bold text-emerald-400 font-mono" id="fixCountBadge">0</span>
-                <span class="text-[10px] text-slate-400 block font-mono">correction(s) prête(s)</span>
-              </div>
+          <!-- Plan de Remédiation & Confirmation explicite -->
+          <div id="fixConfirmationSection" class="hidden bg-app-panel border border-app-border rounded-tool p-3 space-y-2">
+            <div class="flex items-center justify-between border-b border-app-border pb-1.5">
+              <span class="text-xs font-semibold text-slate-200">Plan de remédiation</span>
+              <span id="fixCountBadge" class="text-xs font-mono text-emerald-400">0 correctif disponible</span>
             </div>
-
-            <!-- Confirmation explicite -->
-            <div class="p-3 bg-app-bg border border-app-border rounded text-[11px] text-slate-300 space-y-1">
-              <div class="font-bold text-slate-100 flex items-center gap-1.5">
-                <span class="text-amber-400">⚠️</span>
-                <span>Confirmation explicite requise :</span>
-              </div>
-              <div class="text-slate-400">
-                Voulez-vous appliquer ces corrections directement dans l'éditeur source ? Le code sera sauvegardé, mis à jour et re-scanné immédiatement.
-              </div>
-            </div>
-
-            <!-- Boutons d'action explicites (Exigence 3) -->
-            <div class="flex items-center justify-end gap-3 pt-1">
-              <button id="btnDismissFix" class="px-3.5 py-2 bg-app-card hover:bg-slate-700 text-slate-300 rounded border border-app-border text-xs font-medium transition">
-                Non, conserver le code actuel
+            <p class="text-xs text-slate-400">
+              Des modifications de sécurisation sont prêtes (requêtes préparées, encodage des sorties, désactivation de debug).
+              Confirmation explicite requise avant application dans l'éditeur :
+            </p>
+            <div class="flex items-center justify-end gap-2 pt-1">
+              <button id="btnDismissFix" type="button" class="px-2.5 py-1 bg-app-card hover:bg-slate-700 text-slate-300 rounded-tool border border-app-border text-xs">
+                Ignorer
               </button>
-              <button id="btnConfirmFix" class="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded text-xs font-bold transition flex items-center gap-2 shadow-lg shadow-emerald-950">
-                <svg class="w-4 h-4 fill-current" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"/></svg>
-                <span>Oui, appliquer les corrections</span>
+              <button id="btnConfirmFix" type="button" class="px-3 py-1 bg-emerald-700 hover:bg-emerald-600 text-white rounded-tool text-xs font-medium">
+                Appliquer les correctifs
               </button>
             </div>
           </div>
@@ -361,20 +356,17 @@
         </div>
 
         <!-- ── VUE ÉDITEUR ────────────────────────────────────────────── -->
-        <div id="viewEditor" class="hidden flex-1 flex flex-col overflow-hidden p-4 gap-3">
-          <div class="flex items-center justify-between bg-app-panel border border-app-border rounded p-3">
-            <div>
-              <h4 class="text-xs font-bold text-slate-200">Éditeur Source</h4>
-              <p class="text-[11px] text-slate-400">Modifiez le code et relancez l'analyse statique.</p>
-            </div>
-            <button id="btnRescan" class="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded text-xs font-semibold transition">
+        <div id="viewEditor" class="hidden flex-1 flex flex-col overflow-hidden p-3 gap-2">
+          <div class="flex items-center justify-between bg-app-panel border border-app-border rounded-tool px-3 py-1.5">
+            <span class="text-xs text-slate-400">Éditeur de code source</span>
+            <button id="btnRescan" type="button" class="px-2.5 py-1 bg-app-card hover:bg-slate-700 text-slate-200 rounded-tool border border-app-border text-xs">
               Re-scanner
             </button>
           </div>
-          <div class="flex-1 border border-app-border rounded overflow-hidden flex">
-            <div id="editorGutter" class="w-10 bg-app-card border-r border-app-border py-4 px-1.5 text-right font-mono text-[11px] text-slate-400 select-none overflow-hidden"></div>
+          <div class="flex-1 border border-app-border rounded-tool overflow-hidden flex bg-app-bg">
+            <div id="editorGutter" class="w-12 bg-app-panel border-r border-app-border py-2 text-right font-mono text-[11px] text-slate-500 select-none overflow-hidden"></div>
             <textarea id="codeEditorArea" spellcheck="false"
-              class="flex-1 p-4 font-mono text-xs text-slate-100 bg-app-bg focus:outline-none resize-none leading-relaxed select-text"></textarea>
+              class="flex-1 p-2 font-mono text-xs text-slate-200 bg-app-bg focus:outline-none resize-none leading-relaxed select-text"></textarea>
           </div>
         </div>
 
@@ -383,14 +375,22 @@
 
   </div>
 
-  <!-- Toast notification -->
-  <div id="toast" class="fixed bottom-5 right-5 z-50 hidden">
-    <div id="toastContent" class="flex items-center gap-3 px-4 py-3 rounded border text-xs font-mono shadow-2xl">
-      <span id="toastIcon"></span>
+  <!-- Notification Toast -->
+  <div id="toast" class="fixed bottom-4 right-4 z-50 hidden">
+    <div id="toastContent" class="px-3 py-2 rounded-tool border border-app-border bg-app-panel text-slate-200 text-xs font-mono">
       <span id="toastMsg"></span>
     </div>
   </div>
 
-  <script src="app.js"></script>
+  <script type="module">
+    import { scanCode, OWASP_RULES } from './engine.js';
+    window.scanCode = scanCode;
+    window.OWASP_RULES = OWASP_RULES;
+
+    // Charger app.js après que les exports soient sur window
+    const s = document.createElement('script');
+    s.src = 'app.js';
+    document.body.appendChild(s);
+  </script>
 </body>
 </html>

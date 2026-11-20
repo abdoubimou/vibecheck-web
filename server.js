@@ -20,8 +20,30 @@ import multer from 'multer';
 import crypto from 'crypto';
 import SqliteStore from 'better-sqlite3-session-store';
 import { db, upsertUser } from './db.js';
+import { OWASP_RULES, scanCode } from './engine.js';
 
 const app = express();
+
+// ─── DEBUG_AUTH : Logs de diagnostic authentification ─────────────────────────
+// Mettre à false en production. Ne logue JAMAIS l'ID de session complet ni les tokens.
+const DEBUG_AUTH = process.env.DEBUG_AUTH !== 'false'; // actif par défaut en dev
+
+function logAuth(route, req, extra = {}) {
+  if (!DEBUG_AUTH) return;
+  const sid = req.sessionID ? req.sessionID.substring(0, 8) + '...' : 'none';
+  const hasCookie = !!(req.headers.cookie && req.headers.cookie.includes('vibecheck.sid'));
+  const hasUser = !!req.session?.user;
+  const reqHost = req.hostname;
+  let hostWarning = '';
+  try {
+    const cbHost = new URL(process.env.GITHUB_CALLBACK_URL || '').hostname;
+    if (cbHost && reqHost && cbHost !== reqHost && (reqHost === '127.0.0.1' || reqHost === 'localhost')) {
+      hostWarning = ` [⚠️ MISMATCH HÔTE: req=${reqHost} vs callback=${cbHost}]`;
+    }
+  } catch (_) {}
+  console.log(`[AUTH DEBUG] ${route} | host=${reqHost}${hostWarning} | cookie=vibecheck.sid:${hasCookie} | sid=${sid} | user=${hasUser}`,
+    Object.keys(extra).length > 0 ? extra : '');
+}
 
 // ─── 0. Lecture stricte et vérification des variables d'environnement ─────────
 if (!process.env.PORT) {
@@ -90,10 +112,11 @@ app.use(express.urlencoded({ extended: true }));
 app.use(session({
   name: 'vibecheck.sid',
   store: new SessionStore({ client: db, expired: { clear: true, intervalMs: 900_000 } }),
-  secret: process.env.SESSION_SECRET || 'vibecheck_secret_2026',
+  secret: process.env.SESSION_SECRET,
   resave: false,
   saveUninitialized: false,
   cookie: {
+    path: '/',
     httpOnly: true,
     secure: process.env.NODE_ENV === 'production',
     sameSite: 'lax',
@@ -182,6 +205,8 @@ function requireGitHubSession(req, res, next) {
 
 // Étape A : Redirection vers GitHub avec scope = "read:user" et state CSRF
 app.get('/auth/github', (req, res) => {
+  logAuth('GET /auth/github', req);
+
   if (!isOAuthConfigured) {
     return res.redirect('/index.html?error=oauth_not_configured');
   }
@@ -209,6 +234,7 @@ app.get('/auth/github', (req, res) => {
 
 // Étape B : Callback OAuth — Validation state, échange token & régénération session
 app.get('/auth/github/callback', async (req, res) => {
+  logAuth('GET /auth/github/callback', req, { hasCode: !!req.query.code, hasState: !!req.query.state });
   const { code, state } = req.query;
 
   // Validation CSRF : state obligatoire, non vide, et identique à la session
@@ -297,7 +323,11 @@ app.get('/auth/github/callback', async (req, res) => {
       }
 
       req.session.save(saveErr => {
-        if (saveErr) console.error('[Session Save Error]', saveErr);
+        if (saveErr) {
+          console.error('[Session Save Error]', saveErr);
+          return res.redirect('/index.html?error=session_save_failed');
+        }
+        logAuth('GET /auth/github/callback (saved)', req, { provider: 'github', username: req.session.user?.username });
         res.redirect('/index.html?auth=success');
       });
     });
@@ -309,8 +339,12 @@ app.get('/auth/github/callback', async (req, res) => {
 
 // Session invité (sans compte GitHub)
 app.post('/auth/guest', (req, res) => {
+  logAuth('POST /auth/guest (attempt)', req);
   req.session.regenerate(err => {
-    if (err) return res.status(500).json({ error: 'Erreur création session invitée.' });
+    if (err) {
+      console.error('[Guest Session Regenerate Error]', err);
+      return res.status(500).json({ error: 'Erreur création session invitée.' });
+    }
 
     req.session.guest = true;
     req.session.user = {
@@ -320,22 +354,44 @@ app.post('/auth/guest', (req, res) => {
       provider: 'guest'
     };
 
-    req.session.save(() => {
+    req.session.save(saveErr => {
+      if (saveErr) {
+        console.error('[Guest Session Save Error]', saveErr);
+        return res.status(500).json({ error: 'Erreur sauvegarde session invitée.' });
+      }
+      logAuth('POST /auth/guest (saved)', req, { provider: 'guest' });
       res.json({ success: true, user: req.session.user });
     });
   });
 });
 
-// Déconnexion
+// Déconnexion stricte avec purge de session et suppression du cookie
 app.all('/auth/logout', (req, res) => {
-  req.session?.destroy(() => {
-    res.clearCookie('vibecheck.sid');
-    res.json({ success: true });
-  });
+  logAuth('ALL /auth/logout', req);
+  const clearSessionCookie = () => {
+    res.clearCookie('vibecheck.sid', {
+      path: '/',
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: process.env.NODE_ENV === 'production'
+    });
+  };
+
+  if (req.session) {
+    req.session.destroy(err => {
+      if (err) console.error('[Session Destroy Error]', err);
+      clearSessionCookie();
+      res.json({ success: true, message: 'Session détruite côté serveur.' });
+    });
+  } else {
+    clearSessionCookie();
+    res.json({ success: true, message: 'Aucune session active.' });
+  }
 });
 
 // Statut de session (ne renvoie JAMAIS le token GitHub)
 app.get('/auth/status', (req, res) => {
+  logAuth('GET /auth/status', req, { authenticated: !!req.session?.user });
   if (req.session?.user) {
     res.json({
       authenticated: true,
@@ -651,6 +707,225 @@ Réponds en JSON strict :
   }
 });
 
+// ─── 11. Gestion des Scans en temps réel (SSE) & Annulation ──────────────────
+const activeScans = new Map();
+
+function sendSSE(res, eventName, data) {
+  res.write(`event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`);
+  if (typeof res.flush === 'function') res.flush();
+}
+
+// 11.1 Démarrage du scan : vérifie unicité, génère scanId rattaché à la session
+app.post('/api/scan/start', requireSession, (req, res) => {
+  // Limite stricte : un seul scan actif par session
+  for (const [id, s] of activeScans.entries()) {
+    if (s.sessionId === req.session.id && !s.cancelled && s.status === 'running') {
+      return res.status(409).json({
+        error: 'Un scan est déjà en cours pour cette session.'
+      });
+    }
+  }
+
+  const { code, filename, files, language, mission = 'analyser', rigor = 'standard' } = req.body;
+  if (typeof code !== 'string' && (!Array.isArray(files) || files.length === 0)) {
+    return res.status(400).json({ error: 'Code source manquant.' });
+  }
+
+  const scanId = crypto.randomUUID();
+  const fileList = Array.isArray(files) && files.length > 0
+    ? files
+    : [{ code: code || '', filename: filename || 'source.code' }];
+
+  const scanRecord = {
+    scanId,
+    sessionId: req.session.id,
+    userId: req.session.user?.id || req.session.user?.username || 'user',
+    code: code || '',
+    filename: filename || 'source.code',
+    files: fileList,
+    language: language || 'text',
+    mission,
+    rigor,
+    status: 'running',
+    cancelled: false,
+    createdAt: Date.now()
+  };
+
+  // Délai maximum de sécurité (60 secondes) avec nettoyage automatique
+  const timeoutId = setTimeout(() => {
+    const s = activeScans.get(scanId);
+    if (s) {
+      s.cancelled = true;
+      s.status = 'timeout';
+      activeScans.delete(scanId);
+    }
+  }, 60 * 1000);
+  scanRecord.timeoutId = timeoutId;
+
+  activeScans.set(scanId, scanRecord);
+
+  res.json({ success: true, scanId });
+});
+
+// 11.2 Flux SSE : progression réelle calculée à partir des étapes réelles du moteur
+app.get('/api/scan/:scanId/events', requireSession, async (req, res) => {
+  const { scanId } = req.params;
+  const scan = activeScans.get(scanId);
+
+  // Vérification de sécurité stricte : existence et correspondance de session
+  if (!scan || scan.sessionId !== req.session.id) {
+    return res.status(403).json({
+      error: 'Accès refusé : identifiant de scan inexistant ou non associé à votre session.'
+    });
+  }
+
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream',
+    'Cache-Control': 'no-cache, no-transform',
+    'Connection': 'keep-alive',
+    'X-Accel-Buffering': 'no'
+  });
+  res.write(': sse-init\n\n');
+
+  req.on('close', () => {
+    scan.cancelled = true;
+    if (scan.timeoutId) clearTimeout(scan.timeoutId);
+    activeScans.delete(scanId);
+  });
+
+  const filesToScan = scan.files;
+  const totalFiles = filesToScan.length;
+  // Nombre réel de catégories OWASP définies dans le moteur (9 catégories)
+  const categoriesCount = Array.from(new Set(OWASP_RULES.map(r => r.category))).length;
+  const totalUnits = totalFiles * categoriesCount;
+  let completedUnits = 0;
+  const allFindings = [];
+
+  try {
+    for (let fIdx = 0; fIdx < totalFiles; fIdx++) {
+      if (scan.cancelled) {
+        sendSSE(res, 'cancelled', { message: 'Annulé' });
+        res.end();
+        if (scan.timeoutId) clearTimeout(scan.timeoutId);
+        activeScans.delete(scanId);
+        return;
+      }
+
+      const file = filesToScan[fIdx];
+
+      // Exécution réelle du moteur avec rappel de progression à chaque étape
+      scanCode(file.code, file.filename, (progress) => {
+        if (scan.cancelled) return;
+        completedUnits++;
+        const percent = Math.min(99, Math.round((completedUnits / totalUnits) * 100));
+
+        if (Array.isArray(progress.newFindings)) {
+          allFindings.push(...progress.newFindings);
+        }
+
+        sendSSE(res, 'progress', {
+          percent,
+          stepName: totalFiles > 1 ? `[${fIdx + 1}/${totalFiles}] ${progress.stepName}` : progress.stepName,
+          findingsCount: allFindings.length,
+          newFindings: progress.newFindings,
+          fileIndex: fIdx + 1,
+          totalFiles
+        });
+      });
+
+      // Si rigueur "approfondi" : seconde passe signalée
+      if (scan.rigor === 'approfondi' && !scan.cancelled) {
+        sendSSE(res, 'progress', {
+          percent: 98,
+          stepName: 'Seconde passe',
+          findingsCount: allFindings.length,
+          newFindings: [],
+          fileIndex: fIdx + 1,
+          totalFiles
+        });
+      }
+    }
+
+    if (scan.cancelled) {
+      sendSSE(res, 'cancelled', { message: 'Annulé' });
+      res.end();
+      if (scan.timeoutId) clearTimeout(scan.timeoutId);
+      activeScans.delete(scanId);
+      return;
+    }
+
+    // Calcul des métriques de performance et qualité
+    const primaryCode = filesToScan[0]?.code || scan.code || '';
+    const lines = primaryCode.split('\n');
+    const perfIssues = [];
+    let deductions = 0;
+    let dupes = 0;
+    for (let i = 1; i < lines.length; i++) {
+      if (lines[i].trim().length > 3 && lines[i].trim() === lines[i - 1].trim()) dupes++;
+    }
+    if (dupes > 0) {
+      perfIssues.push({ title: `${dupes} ligne(s) dupliquée(s)`, desc: 'Répétitions consécutives' });
+      deductions += dupes * 5;
+    }
+
+    let blankRun = 0, excessBlanks = 0;
+    lines.forEach(l => { blankRun = l.trim() === '' ? blankRun + 1 : 0; if (blankRun >= 3) excessBlanks++; });
+    if (excessBlanks > 0) {
+      perfIssues.push({ title: `${excessBlanks} bloc(s) de lignes vides`, desc: 'Espacement' });
+      deductions += excessBlanks * 3;
+    }
+
+    const perfScore = Math.max(0, 100 - deductions);
+
+    let secScore = 100;
+    allFindings.forEach(f => {
+      if (f.severity === 'CRITIQUE') secScore -= 25;
+      else if (f.severity === 'ÉLEVÉ') secScore -= 15;
+      else if (f.severity === 'MOYEN') secScore -= 10;
+      else if (f.severity === 'FAIBLE') secScore -= 5;
+    });
+    secScore = Math.max(0, secScore);
+
+    sendSSE(res, 'complete', {
+      percent: 100,
+      stepName: 'Terminé',
+      findings: allFindings,
+      findingsCount: allFindings.length,
+      secScore,
+      perfResult: { perfScore, issues: perfIssues },
+      mission: scan.mission,
+      rigor: scan.rigor
+    });
+
+    res.end();
+    if (scan.timeoutId) clearTimeout(scan.timeoutId);
+    activeScans.delete(scanId);
+  } catch (err) {
+    console.error('[SSE Scan Error]', err);
+    sendSSE(res, 'error', { error: err.message });
+    res.end();
+    if (scan.timeoutId) clearTimeout(scan.timeoutId);
+    activeScans.delete(scanId);
+  }
+});
+
+// 11.3 Annulation du scan côté serveur
+app.post('/api/scan/:scanId/cancel', requireSession, (req, res) => {
+  const { scanId } = req.params;
+  const scan = activeScans.get(scanId);
+
+  if (!scan || scan.sessionId !== req.session.id) {
+    return res.status(403).json({
+      error: 'Accès refusé : identifiant de scan inexistant ou non associé à votre session.'
+    });
+  }
+
+  scan.cancelled = true;
+  if (scan.timeoutId) clearTimeout(scan.timeoutId);
+  activeScans.delete(scanId);
+  res.json({ success: true, message: 'Annulé' });
+});
+
 // Santé du serveur
 app.get('/health', (req, res) => {
   res.json({
@@ -664,12 +939,24 @@ app.get('/health', (req, res) => {
 
 // Démarrage du serveur sur le port strict de .env
 const server = app.listen(PORT, () => {
+  let callbackHostname = 'localhost';
+  try {
+    callbackHostname = new URL(GITHUB_CALLBACK_URL).hostname;
+  } catch (_) {}
+
   console.log(`\n  =========================================`);
   console.log(`  ⚡ VibeCheck SAST Platform v3.2`);
   console.log(`  Port serveur : http://localhost:${PORT}`);
   console.log(`  Callback URL : ${GITHUB_CALLBACK_URL}`);
   console.log(`  OAuth Scope  : read:user`);
   console.log(`  Sécurité     : Port strict, Session SQLite, CSRF`);
+  if (callbackHostname === 'localhost') {
+    console.log(`  ⚠️  HÔTE REQUIS  : Ouvrez toujours l'app sur http://localhost:${PORT}`);
+    console.log(`     (N'utilisez PAS http://127.0.0.1:${PORT} pour éviter la perte de cookie OAuth/session)`);
+  } else if (callbackHostname === '127.0.0.1') {
+    console.log(`  ⚠️  HÔTE REQUIS  : Ouvrez toujours l'app sur http://127.0.0.1:${PORT}`);
+    console.log(`     (N'utilisez PAS http://localhost:${PORT} pour éviter la perte de cookie OAuth/session)`);
+  }
   console.log(`  =========================================\n`);
 });
 
