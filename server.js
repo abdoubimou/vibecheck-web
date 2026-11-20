@@ -203,7 +203,7 @@ function requireGitHubSession(req, res, next) {
 
 // ─── 7. PARTIE 1 : Boucle OAuth GitHub Sécurisée ─────────────────────────────
 
-// Étape A : Redirection vers GitHub avec scope = "read:user" et state CSRF
+// Étape A : Redirection vers GitHub avec scope = "read:user repo" et state CSRF
 app.get('/auth/github', (req, res) => {
   logAuth('GET /auth/github', req);
 
@@ -220,25 +220,51 @@ app.get('/auth/github', (req, res) => {
       return res.redirect('/index.html?error=session_error');
     }
 
+    const scope = 'read:user repo'; // Scope adapté pour lister et lire les dépôts
     const params = new URLSearchParams({
       client_id:    GITHUB_CLIENT_ID,
       redirect_uri: GITHUB_CALLBACK_URL,
-      scope:        'read:user', // Scope strict : read:user uniquement
+      scope,
       state,
       prompt:       'select_account' // Force le sélecteur de compte GitHub à chaque connexion
     });
 
-    res.redirect(`https://github.com/login/oauth/authorize?${params.toString()}`);
+    const redirectUrl = `https://github.com/login/oauth/authorize?${params.toString()}`;
+    const maskedUrl = redirectUrl.replace(/(state=)[^&]+/, '$1***masqué***');
+
+    if (DEBUG_AUTH) {
+      console.log(`[AUTH DEBUG] Redirection GitHub générée : ${maskedUrl}`);
+      console.log(`[AUTH DEBUG] Paramètres OAuth : client_id=${GITHUB_CLIENT_ID ? 'défini' : 'MANQUANT'}, redirect_uri=${GITHUB_CALLBACK_URL}, scope=${scope}, state=défini`);
+    }
+
+    res.redirect(redirectUrl);
   });
 });
 
 // Étape B : Callback OAuth — Validation state, échange token & régénération session
 app.get('/auth/github/callback', async (req, res) => {
-  logAuth('GET /auth/github/callback', req, { hasCode: !!req.query.code, hasState: !!req.query.state });
-  const { code, state } = req.query;
+  const { code, state, error, error_description } = req.query;
 
-  // Validation CSRF : state obligatoire, non vide, et identique à la session
-  if (!state || typeof state !== 'string' || !req.session?.oauthState || state !== req.session.oauthState) {
+  if (DEBUG_AUTH) {
+    console.log(`[AUTH DEBUG] Callback GitHub reçu : code=${code ? 'présent' : 'MANQUANT'}, state=${state ? 'présent' : 'MANQUANT'}, error=${error || 'aucune'}`);
+  }
+
+  if (error) {
+    console.error(`[AUTH DEBUG] Échec retourné par GitHub : ${error} (${error_description || ''})`);
+    return res.redirect(`/index.html?error=${encodeURIComponent(error)}`);
+  }
+
+  // Étape 1 : Validation CSRF state
+  const sessionState = req.session?.oauthState;
+  const stateValid = Boolean(state && sessionState && state === sessionState);
+
+  if (DEBUG_AUTH) {
+    const recvTrunc = state ? state.substring(0, 6) + '...' : 'aucun';
+    const sessTrunc = sessionState ? sessionState.substring(0, 6) + '...' : 'aucun';
+    console.log(`[AUTH DEBUG] Étape 1 (CSRF State) : ${stateValid ? 'VALIDE' : 'INVALIDE'} (reçu=${recvTrunc}, attendu_session=${sessTrunc})`);
+  }
+
+  if (!stateValid) {
     if (req.session) delete req.session.oauthState;
     return res.redirect('/index.html?error=invalid_state');
   }
@@ -247,11 +273,16 @@ app.get('/auth/github/callback', async (req, res) => {
   delete req.session.oauthState;
 
   if (!code || typeof code !== 'string') {
+    if (DEBUG_AUTH) console.log('[AUTH DEBUG] Échec : code OAuth manquant.');
     return res.redirect('/index.html?error=missing_code');
   }
 
   try {
-    // 1. Échange du code temporaire contre le token d'accès côté serveur
+    // Étape 2 : Échange du code temporaire contre le token d'accès côté serveur
+    if (DEBUG_AUTH) {
+      console.log('[AUTH DEBUG] Étape 2 : Échange code -> access_token auprès de GitHub...');
+    }
+
     const tokenRes = await fetch('https://github.com/login/oauth/access_token', {
       method: 'POST',
       headers: {
@@ -266,15 +297,25 @@ app.get('/auth/github/callback', async (req, res) => {
       })
     });
 
-    const tokenData = await tokenRes.json();
-    if (!tokenRes.ok || !tokenData.access_token) {
-      console.error('[GitHub Token Exchange Error]', tokenData);
+    const tokenData = await tokenRes.json().catch(() => ({}));
+    const tokenSuccess = Boolean(tokenRes.ok && tokenData.access_token);
+
+    if (DEBUG_AUTH) {
+      console.log(`[AUTH DEBUG] Étape 2 (Token Exchange) : HTTP ${tokenRes.status} | succès=${tokenSuccess} ${tokenData.error ? `| error=${tokenData.error} (${tokenData.error_description || ''})` : ''}`);
+    }
+
+    if (!tokenSuccess) {
+      console.error('[GitHub Token Exchange Error]', tokenData.error || tokenRes.status);
       return res.redirect('/index.html?error=token_exchange_failed');
     }
 
     const accessToken = tokenData.access_token;
 
-    // 2. Récupération de l'identité via api.github.com/user
+    // Étape 3 : Récupération de l'identité via api.github.com/user
+    if (DEBUG_AUTH) {
+      console.log('[AUTH DEBUG] Étape 3 : Récupération du profil via api.github.com/user...');
+    }
+
     const userRes = await fetch('https://api.github.com/user', {
       headers: {
         Authorization: `Bearer ${accessToken}`,
@@ -284,13 +325,24 @@ app.get('/auth/github/callback', async (req, res) => {
       }
     });
 
+    if (DEBUG_AUTH) {
+      console.log(`[AUTH DEBUG] Étape 3 (Profil GitHub) : HTTP ${userRes.status}`);
+    }
+
     if (!userRes.ok) {
       return res.redirect('/index.html?error=user_info_failed');
     }
 
     const userData = await userRes.json();
+    if (DEBUG_AUTH) {
+      console.log(`[AUTH DEBUG] Étape 3 (Identité) : utilisateur = ${userData.login} (id: ${userData.id})`);
+    }
 
-    // 3. Régénération obligatoire de l'ID de session avant d'écrire les données
+    // Étape 4 : Régénération obligatoire de l'ID de session avant d'écrire les données
+    if (DEBUG_AUTH) {
+      console.log('[AUTH DEBUG] Étape 4 : Régénération de la session serveur (regenerate)...');
+    }
+
     req.session.regenerate(regenErr => {
       if (regenErr) {
         console.error('[Session Regenerate Error]', regenErr);
@@ -327,7 +379,9 @@ app.get('/auth/github/callback', async (req, res) => {
           console.error('[Session Save Error]', saveErr);
           return res.redirect('/index.html?error=session_save_failed');
         }
-        logAuth('GET /auth/github/callback (saved)', req, { provider: 'github', username: req.session.user?.username });
+        if (DEBUG_AUTH) {
+          console.log(`[AUTH DEBUG] Étape 5 : Session enregistrée pour ${req.session.user?.username}. Redirection vers /index.html?auth=success`);
+        }
         res.redirect('/index.html?auth=success');
       });
     });
@@ -946,10 +1000,12 @@ const server = app.listen(PORT, () => {
 
   console.log(`\n  =========================================`);
   console.log(`  ⚡ VibeCheck SAST Platform v3.2`);
-  console.log(`  Port serveur : http://localhost:${PORT}`);
-  console.log(`  Callback URL : ${GITHUB_CALLBACK_URL}`);
-  console.log(`  OAuth Scope  : read:user`);
-  console.log(`  Sécurité     : Port strict, Session SQLite, CSRF`);
+  console.log(`  Port d'écoute               : ${PORT}`);
+  console.log(`  URL de callback utilisée    : ${GITHUB_CALLBACK_URL}`);
+  console.log(`  GITHUB_CLIENT_ID défini     : ${GITHUB_CLIENT_ID ? 'oui' : 'non'}`);
+  console.log(`  GITHUB_CLIENT_SECRET défini : ${GITHUB_CLIENT_SECRET ? 'oui' : 'non'}`);
+  console.log(`  OAuth Scope                 : read:user repo`);
+  console.log(`  Sécurité                    : Port strict, Session SQLite, CSRF`);
   if (callbackHostname === 'localhost') {
     console.log(`  ⚠️  HÔTE REQUIS  : Ouvrez toujours l'app sur http://localhost:${PORT}`);
     console.log(`     (N'utilisez PAS http://127.0.0.1:${PORT} pour éviter la perte de cookie OAuth/session)`);
