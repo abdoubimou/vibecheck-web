@@ -1,51 +1,33 @@
-# 🛡️ VibeCheck — Guide du Projet PFA (Zéro Installation)
+# VibeCheck — Plateforme d'audit de sécurité du code
 
-Bienvenue dans le projet **VibeCheck** !
-Ce projet a été conçu pour être **simple, direct et sans aucun outil complexe à installer** (aucun Node.js, aucun npm).
+Mini-projet L3 (ISET'Com) : analyse statique de sécurité (SAST) assistée par IA pour du code importé depuis un fichier local ou un dépôt GitHub public.
 
----
+## Prérequis
 
-## 🚀 Comment lancer le site ?
+- Node.js 18 ou plus récent
+- Un fichier `.env` à la racine, créé à partir de `.env.example`
 
-C'est immédiat :
-1. Va dans le dossier :
-   `C:\Users\abdel\.gemini\antigravity\scratch\vibecheck-web\`
-2. Fais un **double-clic sur le fichier `index.html`**.
-3. Il s'ouvre directement dans **Google Chrome** ou votre navigateur favori ! C'est tout ! 🎉
+Variables attendues : `GEMINI_API_KEY`, `PORT`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_CALLBACK_URL`, `SESSION_SECRET`.
+Le secret de session doit contenir au moins 32 caractères aléatoires. L'URL de callback GitHub doit être `http://localhost:<PORT>/auth/github/callback` (même port que `PORT`).
 
----
+## Lancement
 
-## 🎯 Ce que fait l'application (Démonstration pour le PFA)
+```bash
+npm install
+npm start
+```
 
-1. **Importation d'un fichier de code en 1 clic** :
-   * Glissez-déposez n'importe quel fichier de code (`.py`, `.js`, `.php`, `.java`...) ou cliquez sur le bouton *"Tester avec un exemple"*.
-2. **Test de Performance & Qualité du code** :
-   * Détecte les lignes dupliquées consécutives (fréquentes dans le code généré par IA).
-   * Identifie les espacements excessifs et les conflits d'indentation.
-   * Propose le bouton **"✨ Nettoyer le code"** pour réajuster automatiquement.
-3. **Audit de Sécurité OWASP Top 10** :
-   * Détecte les failles :
-     * **A01 : Broken Access Control** (failles d'autorisation, élévation de privilèges).
-     * **A02 : Cryptographic Failures** (secrets, clés API et mots de passe codés en dur).
-     * **A03 : Injections** (injections SQL, injections de commandes système OS, XSS, eval).
-     * **A05 : Security Misconfiguration** (mode DEBUG laissé activé).
-4. **Calcul des Scores** :
-   * Score Global /100 (avec notation A / B / C).
-   * Score Performance /100.
-   * Score Sécurité OWASP /100.
-5. **Auto-Correction & Téléchargement** :
-   * L'onglet **"🔧 Code Sécurisé & Corrigé"** affiche côte-à-côte l'ancien code vulnérable et le nouveau code sécurisé.
-   * Bouton **"💾 Télécharger le fichier corrigé"** (`fixed_nomdufichier.py`).
-6. **Exportation du Rapport** :
-   * Bouton **"📥 Exporter le Rapport"** pour imprimer ou enregistrer en PDF propre.
-7. **Intelligence Artificielle Gemini (Optionnel)** :
-   * Un bouton permet de renseigner une clé API Gemini gratuite pour obtenir des synthèses d'experts générées par IA.
+Ouvrir ensuite `http://localhost:<PORT>`, avec le même nom d'hôte que celui utilisé dans `GITHUB_CALLBACK_URL` (`localhost` ou `127.0.0.1`).
 
----
+## Architecture
 
-## 📁 Architecture des fichiers
+- `server.js` : API Express, OAuth GitHub (scope `read:user`), sessions SQLite, proxy GitHub, Gemini (double passe JSON structuré), scan SSE annulable.
+- `db.js` : base SQLite `vibecheck.db` (utilisateurs sans token, sessions). Ne pas servir ce fichier.
+- `public/index.html`, `public/app.js`, `public/engine.js`, `public/style.css` : seuls fichiers servis par le serveur. Le moteur applique les règles OWASP/CWE avec trois niveaux de rigueur (`rapide`, `standard`, `approfondi`).
+- `tests/engine.test.js` : jeu de cas étiquetés et mesure précision/rappel (`npm test`).
 
-* `index.html` : L'interface utilisateur complète avec Tailwind CSS.
-* `style.css` : Les styles modernes et les règles d'impression du rapport PDF.
-* `app.js` : Le moteur d'analyse (détection OWASP, calculs de performances, nettoyage et correction).
-* `demo_vulnerable_app.py` : Fichier de test Python prêt à l'emploi.
+## Sécurité
+
+- Le token GitHub n'est conservé que dans la session serveur, jamais renvoyé au navigateur ni stocké dans `users`.
+- Toute réponse d'erreur détaillée doit rester côté serveur ; ne jamais journaliser de token ni de clé.
+- `vibecheck.db`, `.env` et le dossier `.git` ne doivent jamais être placés dans `public/`.

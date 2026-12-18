@@ -1,0 +1,714 @@
+<!DOCTYPE html>
+<html lang="fr" class="h-full">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+  <meta http-equiv="Pragma" content="no-cache">
+  <meta http-equiv="Expires" content="0">
+  <title>VibeCheck SAST — Détecte les failles avant la production</title>
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem('vibecheck_theme');
+        document.documentElement.dataset.theme = t === 'light' ? 'light' : 'dark';
+      } catch (e) {
+        document.documentElement.dataset.theme = 'dark';
+      }
+    })();
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            app: { bg: '#0d1117', panel: '#161b22', card: '#21262d', border: '#30363d', active: '#30363d' }
+          },
+          fontFamily: {
+            sans: ['Inter', '-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'Helvetica', 'Arial', 'sans-serif'],
+            mono: ['JetBrains Mono', 'ui-monospace', 'SFMono-Regular', 'SF Mono', 'Menlo', 'Consolas', 'Liberation Mono', 'monospace']
+          }
+        }
+      }
+    }
+  </script>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="landing.css">
+  <script src="bench-stats.js"></script>
+</head>
+<body class="bg-app-bg text-slate-200 h-full flex flex-col font-sans overflow-hidden select-none">
+
+  <!-- ── 1. ACCUEIL PUBLIC / LANDING ─────────────────────────────────────────── -->
+  <div id="authScreen" class="landing-screen z-50">
+    <div class="landing-shell">
+
+      <header class="landing-nav">
+        <a class="brand" href="#top" aria-label="VibeCheck SAST, retour en haut">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none"><path d="M12 2 21 7v10l-9 5-9-5V7z" stroke="currentColor" stroke-width="1.4"/><path d="m8.5 12 2.4 2.4 4.6-5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </span>
+          <span class="brand-name">VibeCheck <span>SAST</span></span>
+        </a>
+
+        <nav class="landing-nav-links" aria-label="Navigation principale">
+          <a href="#playground">Playground</a>
+          <a href="#avant-apres">Avant / Après</a>
+          <a href="#statistiques">Statistiques</a>
+          <a href="#fonctionnement">Fonctionnement</a>
+        </nav>
+
+        <div class="landing-nav-actions">
+          <button type="button" class="theme-toggle" data-theme-toggle aria-label="Passer au thème clair" aria-pressed="false" title="Changer de thème">
+            <span class="theme-icon theme-icon-sun" aria-hidden="true">☀</span>
+            <span class="theme-icon theme-icon-moon" aria-hidden="true">☾</span>
+          </button>
+          <a class="btn btn-ghost btn-sm" href="https://github.com/abdoubimou/vibecheck-web" target="_blank" rel="noopener noreferrer">GitHub</a>
+        </div>
+      </header>
+
+      <main id="top">
+        <section class="hero" aria-labelledby="hero-title">
+          <div class="hero-copy reveal">
+            <div class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span> Analyse statique locale · OWASP Top 10</div>
+            <h1 id="hero-title">Détecte les failles <span class="accent">avant qu'elles n'arrivent</span> en production.</h1>
+            <p class="hero-lead">
+              VibeCheck inspecte ton code source, signale les motifs à risque et propose des correctifs
+              directement dans l'éditeur. Le moteur tourne dans ton navigateur pour le playground.
+            </p>
+
+            <div class="hero-actions">
+              <button id="btnAuthGitHub" type="button" class="btn btn-primary">
+                <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2.17c-3.22.7-3.9-1.37-3.9-1.37-.53-1.34-1.29-1.7-1.29-1.7-1.05-.72.08-.7.08-.7 1.16.08 1.78 1.19 1.78 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.57-.29-5.27-1.29-5.27-5.72 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.47.11-3.06 0 0 .97-.31 3.18 1.18a11 11 0 0 1 5.79 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.77.11 3.06.74.81 1.19 1.84 1.19 3.1 0 4.44-2.71 5.42-5.29 5.71.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"/></svg>
+                Se connecter avec GitHub
+              </button>
+              <button id="btnAuthGuest" type="button" class="btn btn-secondary">
+                Essayer sans compte
+                <span aria-hidden="true">→</span>
+              </button>
+            </div>
+
+            <div id="authErrorBanner" class="hidden auth-error" role="alert"></div>
+
+            <p class="hero-note">
+              Session invitée temporaire · aucune clé ni secret côté client ·
+              <a href="https://github.com/abdoubimou/vibecheck-web" target="_blank" rel="noopener noreferrer">code source public</a>
+            </p>
+          </div>
+
+          <div class="hero-demo reveal" aria-label="Démonstration animée : faille détectée puis corrigée">
+            <div class="demo-window">
+              <div class="demo-window-bar">
+                <span class="window-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+                <span class="window-file">vuln.js</span>
+                <span id="heroDemoState" class="window-state">analyse…</span>
+              </div>
+              <div id="heroCode" class="demo-code" aria-live="polite"></div>
+              <div class="demo-window-footer">
+                <div id="heroFinding" class="demo-finding"></div>
+                <button id="btnReplayHero" type="button" class="demo-replay">Rejouer</button>
+              </div>
+            </div>
+            <div class="demo-caption">Exemple réel issu des fixtures du dépôt.</div>
+          </div>
+        </section>
+
+        <section id="playground" class="section reveal" aria-labelledby="playground-title">
+          <div class="section-head">
+            <div>
+              <div class="section-kicker">Essayez maintenant</div>
+              <h2 id="playground-title">Colle du code, vois les alertes.</h2>
+              <p>Le playground utilise le moteur local <code>engine.js</code>. Aucun code n'est envoyé au serveur.</p>
+            </div>
+            <div class="playground-controls">
+              <label for="playgroundLanguage" class="field-label">Langage</label>
+              <select id="playgroundLanguage" class="field-select" aria-label="Langage du code à analyser">
+                <option value="app.js">JavaScript</option>
+                <option value="app.py">Python</option>
+                <option value="app.php">PHP</option>
+                <option value="App.java">Java</option>
+                <option value="app.ts">TypeScript</option>
+                <option value="main.go">Go</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="playground-grid">
+            <div class="playground-editor">
+              <div class="playground-editor-bar">
+                <div class="example-list" role="group" aria-label="Exemples de code">
+                  <button type="button" class="example-chip" data-example="sqli">SQLi JS</button>
+                  <button type="button" class="example-chip" data-example="xss">XSS JS</button>
+                  <button type="button" class="example-chip" data-example="rce">RCE Python</button>
+                  <button type="button" class="example-chip" data-example="secret">Secret JS</button>
+                </div>
+                <span id="playgroundStatus" class="playground-status" role="status" aria-live="polite">Prêt</span>
+              </div>
+              <label for="playgroundCode" class="sr-only">Code source à analyser</label>
+              <textarea id="playgroundCode" class="playground-code" spellcheck="false" autocomplete="off" aria-describedby="playgroundStatus"></textarea>
+            </div>
+
+            <div class="playground-panel">
+              <div class="playground-panel-head">
+                <span class="panel-label">Alertes</span>
+                <span id="playgroundCount" class="panel-count">0</span>
+              </div>
+              <div id="playgroundResults" class="playground-results" aria-live="polite">
+                <div class="result-empty">Saisis du code ou choisis un exemple.</div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section id="avant-apres" class="section reveal" aria-labelledby="beforeafter-title">
+          <div class="section-head">
+            <div>
+              <div class="section-kicker">Avant / Après</div>
+              <h2 id="beforeafter-title">Une alerte, une correction concrète.</h2>
+              <p>Extrait de test réel : injection SQL par interpolation de chaîne.</p>
+            </div>
+            <span class="rule-tag">owasp.a03.sqli · CWE-89</span>
+          </div>
+
+          <div class="compare-grid">
+            <div class="compare-card compare-bad">
+              <div class="compare-head">
+                <span class="compare-badge">Vulnérable</span>
+                <span class="compare-file">vuln.js · L.3</span>
+              </div>
+              <pre class="compare-code"><code><span class="code-line"><span class="ln">1</span>app.get('/search-user', (req, res) =&gt; {</span>
+<span class="code-line"><span class="ln">2</span>  const username = req.query.username;</span>
+<span class="code-line is-bad"><span class="ln">3</span>  const query = `SELECT id FROM users WHERE username = '${username}'`;</span>
+<span class="code-line"><span class="ln">4</span>  db.all(query, [], (err, rows) =&gt; res.json(rows));</span>
+<span class="code-line"><span class="ln">5</span>});</span></code></pre>
+              <div class="compare-note"><strong>Alerte critique · SQL Injection</strong> — la valeur utilisateur est concaténée dans la requête SQL.</div>
+            </div>
+
+            <div class="compare-card compare-good">
+              <div class="compare-head">
+                <span class="compare-badge">Corrigé</span>
+                <span class="compare-file">requête préparée</span>
+              </div>
+              <pre class="compare-code"><code><span class="code-line"><span class="ln">1</span>app.get('/search-user', (req, res) =&gt; {</span>
+<span class="code-line"><span class="ln">2</span>  const username = req.query.username;</span>
+<span class="code-line is-good"><span class="ln">3</span>  const query = "SELECT id FROM users WHERE username = ?";</span>
+<span class="code-line is-good"><span class="ln">4</span>  db.all(query, [username], (err, rows) =&gt; res.json(rows));</span>
+<span class="code-line"><span class="ln">5</span>});</span></code></pre>
+              <div class="compare-note"><strong>Correction</strong> — les paramètres sont liés séparément de la requête SQL.</div>
+            </div>
+          </div>
+        </section>
+
+        <section id="statistiques" class="section reveal" aria-labelledby="stats-title">
+          <div class="section-head">
+            <div>
+              <div class="section-kicker">Mesures locales</div>
+              <h2 id="stats-title">Des chiffres calculés, pas inventés.</h2>
+              <p>Valeurs générées par <code>scripts/bench.js</code> sur les fichiers de test et fixtures du dépôt.</p>
+            </div>
+            <span id="benchStamp" class="bench-stamp">bench.js · en attente</span>
+          </div>
+
+          <div class="stats-grid">
+            <article class="stat-card">
+              <span class="stat-label">Débit du moteur</span>
+              <strong class="stat-value" data-bench="linesPerSecond">—</strong>
+              <span class="stat-unit">lignes / seconde</span>
+              <span class="stat-detail" data-bench="benchFiles">—</span>
+            </article>
+            <article class="stat-card">
+              <span class="stat-label">Règles de détection</span>
+              <strong class="stat-value" data-bench="rulesCount">—</strong>
+              <span class="stat-unit">règles exportées par le moteur</span>
+              <span class="stat-detail">OWASP Top 10 + contrôles ciblés</span>
+            </article>
+            <article class="stat-card">
+              <span class="stat-label">Couverture OWASP</span>
+              <strong class="stat-value" data-bench="owaspCoverage">—</strong>
+              <span class="stat-unit">catégories couvertes</span>
+              <span class="stat-detail" data-bench="owaspPercent">—</span>
+            </article>
+          </div>
+
+          <p id="benchMissing" class="bench-missing hidden"></p>
+
+          <p id="benchFallback" class="bench-fallback hidden">
+            Statistiques non générées. Exécute <code>node scripts/bench.js</code> puis recharge la page.
+          </p>
+        </section>
+
+        <section id="fonctionnement" class="section reveal" aria-labelledby="steps-title">
+          <div class="section-head">
+            <div>
+              <div class="section-kicker">Fonctionnement</div>
+              <h2 id="steps-title">Trois étapes, pas de magie.</h2>
+            </div>
+          </div>
+          <div class="steps-grid">
+            <article class="step-card">
+              <span class="step-number">01</span>
+              <h3>Importer</h3>
+              <p>Colle du code, importe un fichier local ou charge un dépôt GitHub avec ta session.</p>
+            </article>
+            <article class="step-card">
+              <span class="step-number">02</span>
+              <h3>Analyser</h3>
+              <p>Choisis le mode et la rigueur. Le moteur applique ses règles et affiche les résultats par gravité.</p>
+            </article>
+            <article class="step-card">
+              <span class="step-number">03</span>
+              <h3>Corriger</h3>
+              <p>Prévisualise les différences, applique les correctifs disponibles et relance l'analyse.</p>
+            </article>
+          </div>
+        </section>
+      </main>
+
+      <footer class="landing-footer">
+        <div class="footer-left">
+          <span class="brand-name">VibeCheck <span>SAST</span></span>
+          <span class="footer-sep" aria-hidden="true">·</span>
+          <span>Projet pédagogique</span>
+        </div>
+        <div class="footer-right">
+          <span>Moteur heuristique local · résultats indicatifs</span>
+          <a href="https://github.com/abdoubimou/vibecheck-web" target="_blank" rel="noopener noreferrer">GitHub du projet ↗</a>
+        </div>
+      </footer>
+    </div>
+  </div>
+
+
+  <!-- ── 2. TABLEAU DE BORD PRINCIPAL ────────────────────────────────────────── -->
+  <div id="appScreen" class="h-full flex flex-col hidden overflow-hidden">
+
+    <!-- En-tête principal -->
+    <header class="h-11 bg-app-panel border-b border-app-border px-4 flex items-center justify-between flex-shrink-0 z-20">
+      <div class="flex items-center gap-3">
+        <button id="btnToggleSidebar" type="button" class="px-2 py-1 bg-app-card hover:bg-slate-700 text-slate-300 rounded-tool border border-app-border text-xs" aria-expanded="true" aria-controls="appSidebar" aria-label="Replier le panneau latéral" title="Replier / déplier le panneau latéral">☰</button>
+        <span class="font-semibold text-slate-100 text-xs tracking-tight">VibeCheck SAST</span>
+        <span class="text-[11px] text-slate-500 border-l border-app-border pl-3 hidden sm:inline">Plateforme d'audit de sécurité</span>
+      </div>
+
+      <div class="flex items-center gap-2">
+        <button type="button" class="theme-toggle" data-theme-toggle aria-label="Passer au thème clair" aria-pressed="false" title="Changer de thème">
+          <span class="theme-icon theme-icon-sun" aria-hidden="true">☀</span>
+          <span class="theme-icon theme-icon-moon" aria-hidden="true">☾</span>
+        </button>
+        <button id="btnHeaderBack" type="button" class="text-xs px-2.5 py-1 bg-app-card hover:bg-slate-700 text-slate-300 rounded-tool border border-app-border transition font-mono" title="Déconnexion de la session">
+          Déconnexion
+        </button>
+        <label class="text-xs px-2.5 py-1 bg-blue-600 hover:bg-blue-500 text-white rounded-tool font-medium transition cursor-pointer">
+          <input type="file" id="inputLocalFile" class="hidden" accept=".js,.py,.php,.java,.ts,.go,.c,.cpp,.html">
+          <span>Importer un fichier</span>
+        </label>
+      </div>
+    </header>
+
+    <!-- Corps de l'application -->
+    <div class="flex-1 flex overflow-hidden">
+
+      <!-- Barre latérale -->
+      <aside id="appSidebar" class="app-sidebar w-64 bg-app-panel border-r border-app-border flex flex-col flex-shrink-0">
+
+        <!-- Statut d'authentification -->
+        <div class="p-3 border-b border-app-border space-y-2">
+          <div id="sidebarGitHubHeader" class="flex items-center justify-between text-xs">
+            <!-- Dynamique -->
+          </div>
+
+          <div id="userReposContainer" class="hidden space-y-1">
+            <div class="flex items-center justify-between">
+              <span class="text-[11px] text-slate-400 font-medium">Dépôts disponibles</span>
+              <span id="repoCountBadge" class="text-[10px] text-slate-500 font-mono"></span>
+            </div>
+            <select id="selectUserRepo" class="w-full px-2 py-1 bg-app-bg border border-app-border rounded-tool text-xs text-slate-200 focus:outline-none font-mono">
+              <option value="">Sélectionner un dépôt</option>
+            </select>
+          </div>
+
+          <div class="space-y-1">
+            <span class="text-[11px] text-slate-400 font-medium block">Dépôt distant</span>
+            <div class="flex gap-1">
+              <input type="text" id="inputRepoUrl" placeholder="propriétaire/nom"
+                class="flex-1 px-2 py-1 bg-app-bg border border-app-border rounded-tool text-xs text-slate-200 placeholder-slate-600 focus:outline-none font-mono">
+              <button id="btnFetchRepo" type="button" class="px-2.5 py-1 bg-app-card hover:bg-slate-700 text-slate-300 border border-app-border rounded-tool text-xs font-medium transition flex-shrink-0">
+                Charger
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Explorateur de fichiers -->
+        <div class="flex-1 flex flex-col overflow-hidden border-b border-app-border">
+          <div class="px-3 py-1.5 border-b border-app-border flex justify-between items-center bg-app-bg">
+            <span class="text-[11px] font-medium text-slate-400">Explorateur</span>
+            <span id="repoFileCount" class="text-[10px] text-slate-500 font-mono">0 fichier</span>
+          </div>
+          <div id="fileTreeContainer" class="flex-1 overflow-y-auto text-xs font-mono divide-y divide-app-border/40">
+            <div class="px-3 py-2 text-slate-500 text-[11px]">Aucun fichier chargé</div>
+          </div>
+        </div>
+
+        <!-- Historique -->
+        <div class="flex-none border-b border-app-border">
+          <div class="px-3 py-1.5 border-b border-app-border flex justify-between items-center bg-app-bg">
+            <span class="text-[11px] font-medium text-slate-400">Historique</span>
+            <button id="btnClearHistory" type="button" class="text-[10px] text-slate-500 hover:text-slate-300 font-mono">Effacer</button>
+          </div>
+          <div id="historyList" class="max-h-32 overflow-y-auto divide-y divide-app-border/40 text-[11px] font-mono">
+            <div class="px-3 py-2 text-slate-500">Aucune analyse enregistrée</div>
+          </div>
+        </div>
+
+        <!-- Métriques -->
+        <div class="p-3 bg-app-bg flex-shrink-0 space-y-2">
+          <div class="flex justify-between items-center text-xs">
+            <span class="text-slate-400 font-medium">Évaluation</span>
+            <span id="badgeGlobalRisk" class="text-[11px] font-mono font-medium px-1.5 py-0.5 rounded-tool border border-app-border text-slate-400">Non analysé</span>
+          </div>
+          <div class="grid grid-cols-2 gap-2 text-xs font-mono">
+            <div class="bg-app-panel p-2 border border-app-border rounded-tool">
+              <span class="text-slate-500 text-[10px] block font-sans">Sécurité</span>
+              <span id="scoreOwasp" class="text-xs font-semibold text-slate-300">100 / 100</span>
+            </div>
+            <div class="bg-app-panel p-2 border border-app-border rounded-tool">
+              <span class="text-slate-500 text-[10px] block font-sans">Performance</span>
+              <span id="scorePerf" class="text-xs font-semibold text-slate-300">100 / 100</span>
+            </div>
+          </div>
+          <div id="scoreTransitionBox" class="text-[11px] font-mono text-slate-400 border border-app-border p-1.5 bg-app-panel rounded-tool text-center hidden">
+            <span id="scoreTransitionText">Score : 100</span>
+          </div>
+        </div>
+      </aside>
+
+      <!-- Zone principale -->
+      <main class="flex-1 flex flex-col overflow-hidden bg-app-bg">
+
+        <!-- Barre d'onglets et actions -->
+        <div class="h-10 bg-app-panel border-b border-app-border px-4 flex items-center justify-between flex-shrink-0 text-xs">
+          <div class="flex items-center gap-1">
+            <button id="tabReport" type="button" class="tab-btn tab-active py-2 px-3 border-b-2 border-blue-500 text-slate-100 font-medium">Rapport</button>
+            <button id="tabEditor" type="button" class="tab-btn py-2 px-3 border-b-2 border-transparent text-slate-400 hover:text-slate-200">Éditeur</button>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <button id="btnDownloadReport" type="button" class="px-2 py-1 bg-app-card hover:bg-slate-700 text-slate-300 rounded-tool border border-app-border text-xs">Export HTML</button>
+            <button id="btnDownload"       type="button" class="px-2 py-1 bg-app-card hover:bg-slate-700 text-slate-300 rounded-tool border border-app-border text-xs">Télécharger</button>
+          </div>
+        </div>
+
+        <!-- ── VUE RAPPORT ────────────────────────────────────────────── -->
+        <div id="viewReport" class="flex-1 overflow-y-auto p-4 space-y-3">
+
+          <!-- Contrôle segmenté : Choix du mode et Sélecteur de rigueur -->
+          <div id="missionSelectorPanel" class="bg-app-panel border border-app-border rounded-tool p-3 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <!-- Mode en contrôle segmenté -->
+              <div class="flex items-center gap-2">
+                <span class="text-xs text-slate-400 font-medium">Mode</span>
+                <div class="segmented-control" id="modeSegmentedControl">
+                  <button type="button" class="segmented-btn active" data-mode="analyser">Analyse</button>
+                  <button type="button" class="segmented-btn" data-mode="optimiser">Optimisation</button>
+                  <button type="button" class="segmented-btn" data-mode="durcir">Remédiation</button>
+                </div>
+              </div>
+
+              <!-- Rigueur à 3 positions avec info-bulle sous chaque niveau -->
+              <div class="flex items-start gap-2">
+                <span class="text-xs text-slate-400 font-medium pt-1">Niveau de rigueur</span>
+                <div class="rigor-block">
+                  <div class="segmented-control" id="rigorSegmentedControl" role="group" aria-label="Niveau de rigueur de l'analyse">
+                    <button type="button" class="segmented-btn" data-rigor="rapide"
+                      data-tooltip="Règles haute confiance uniquement : rapide, moins de faux positifs."
+                      aria-label="Rigueur rapide : règles haute confiance uniquement, plus rapide et moins de faux positifs.">Rapide (règles haute confiance)</button>
+                    <button type="button" class="segmented-btn active" data-rigor="standard"
+                      data-tooltip="Toutes les règles OWASP Top 10 sont appliquées."
+                      aria-label="Rigueur standard : toutes les règles OWASP Top 10 sont appliquées.">Standard (toutes les règles)</button>
+                    <button type="button" class="segmented-btn" data-rigor="approfondi"
+                      data-tooltip="Seconde passe sur les flux et motifs multi-lignes : plus lent, plus de faux positifs."
+                      aria-label="Rigueur approfondie : seconde passe sur les flux et motifs multi-lignes, plus lente, avec davantage de faux positifs possibles.">Approfondi (seconde passe : flux et multi-lignes)</button>
+                  </div>
+                  <div id="rigorHint" class="rigor-hint" aria-live="polite">Standard : toutes les règles OWASP Top 10 sont appliquées.</div>
+                </div>
+              </div>
+
+              <!-- Action de lancement -->
+              <div class="flex items-center gap-2">
+                <span id="missionCurrentFileBadge" class="text-[11px] font-mono text-slate-400 truncate max-w-[180px]">Aucun fichier chargé</span>
+                <button id="btnStartMission" type="button" class="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-tool text-xs font-medium transition">
+                  <span id="btnStartMissionText">Lancer l'analyse</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Cadre de progression compact (SSE / scan local) -->
+          <div id="scanProgressPanel" class="hidden scan-progress-panel border border-app-border bg-app-panel p-3 space-y-2 rounded-tool" role="region" aria-label="Progression de l'analyse">
+            <div class="flex items-center justify-between gap-3 text-xs font-mono">
+              <div class="flex items-center gap-2 min-w-0">
+                <span id="scanStatusLabel" class="status-running font-semibold">En cours</span>
+                <span class="text-slate-500">:</span>
+                <span id="scanStepName" class="text-slate-300 truncate">Initialisation</span>
+                <span id="scanCurrentFile" class="text-[10px] text-slate-500 truncate"></span>
+              </div>
+              <div class="flex items-center gap-3 flex-shrink-0">
+                <span id="scanPercentText" class="font-semibold text-slate-200" aria-live="polite">0%</span>
+                <button id="btnCancelScan" type="button" class="px-2 py-0.5 border border-app-border hover:bg-app-card text-slate-300 hover:text-white rounded-tool text-xs transition" aria-label="Annuler l'analyse en cours">
+                  Annuler
+                </button>
+              </div>
+            </div>
+            <div id="scanProgressTrack" class="progress-bar-track" role="progressbar" aria-label="Progression de l'analyse" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+              <div id="scanProgressBarFill" class="progress-bar-fill"></div>
+            </div>
+            <div class="scan-live-grid" aria-live="polite">
+              <span class="scan-live-item sev-critique"><span class="scan-live-dot"></span>Critique <strong id="liveCritique">0</strong></span>
+              <span class="scan-live-item sev-eleve"><span class="scan-live-dot"></span>Élevé <strong id="liveEleve">0</strong></span>
+              <span class="scan-live-item sev-moyen"><span class="scan-live-dot"></span>Moyen <strong id="liveMoyen">0</strong></span>
+              <span class="scan-live-item sev-faible"><span class="scan-live-dot"></span>Faible <strong id="liveFaible">0</strong></span>
+              <span id="scanLiveFindingsCount" class="text-slate-400 ml-auto">0 alerte détectée</span>
+            </div>
+          </div>
+
+          <!-- Résumé de fin d'analyse (durée, règles, lignes) -->
+          <div id="scanSummaryPanel" class="hidden scan-summary" role="status" aria-live="polite"></div>
+
+          <!-- Tableau de bord compact : résumé visible sans défiler -->
+          <div id="severityChart" class="hidden dashboard-summary" role="region" aria-label="Résumé de l'analyse de sécurité">
+            <div id="qualityBanner" class="quality-banner hidden" role="status" aria-live="polite"></div>
+            <div class="dashboard-head">
+              <div class="min-w-0">
+                <div class="dashboard-title">Résumé de l'analyse</div>
+                <div id="chartTotalLabel" class="dashboard-total">0 alerte ouverte</div>
+              </div>
+              <div class="score-card">
+                <div class="score-value-line">
+                  <span id="securityScoreValue" class="score-value">100</span><span class="score-max">/100</span>
+                  <button id="btnScoreInfo" type="button" class="info-btn" aria-label="Comment le score de sécurité est-il calculé ?" data-tooltip="Score = 100 − pénalités. Alerte ouverte : Critique 25, Élevé 15, Moyen 10, Faible 5. Alerte corrigée : 25 % de ce poids (risque résiduel). Faux positif justifié : 0. Si aucune alerte n’est ouverte, plancher de 25.">i</button>
+                </div>
+                <div id="scoreDelta" class="score-delta hidden" aria-live="polite"></div>
+                <div class="score-label">Score de sécurité</div>
+              </div>
+            </div>
+
+            <div class="gauge-grid" role="group" aria-label="Filtrer les alertes ouvertes par gravité">
+              <button type="button" class="gauge-button gauge-critique" data-severity="CRITIQUE" aria-pressed="false" aria-label="Filtrer les alertes ouvertes Critique : 0">
+                <span class="gauge-visual">
+                  <svg viewBox="0 0 72 72" class="gauge-svg" aria-hidden="true">
+                    <circle class="gauge-track" cx="36" cy="36" r="30"></circle>
+                    <circle class="gauge-fill" id="gaugeCritique" cx="36" cy="36" r="30" stroke-dasharray="188.5" stroke-dashoffset="188.5"></circle>
+                  </svg>
+                  <span id="countCritique" class="gauge-count">0</span>
+                </span>
+                <span class="gauge-label"><svg class="gauge-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 22 7v10l-10 5L2 17V7z"/><path d="M12 8v5"/><circle cx="12" cy="16.5" r="1"/></svg>Critique</span>
+              </button>
+              <button type="button" class="gauge-button gauge-eleve" data-severity="ÉLEVÉ" aria-pressed="false" aria-label="Filtrer les alertes ouvertes Élevé : 0">
+                <span class="gauge-visual">
+                  <svg viewBox="0 0 72 72" class="gauge-svg" aria-hidden="true">
+                    <circle class="gauge-track" cx="36" cy="36" r="30"></circle>
+                    <circle class="gauge-fill" id="gaugeEleve" cx="36" cy="36" r="30" stroke-dasharray="188.5" stroke-dashoffset="188.5"></circle>
+                  </svg>
+                  <span id="countEleve" class="gauge-count">0</span>
+                </span>
+                <span class="gauge-label"><svg class="gauge-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 22 21H2z"/><path d="M12 9v5"/><circle cx="12" cy="17.5" r="1"/></svg>Élevé</span>
+              </button>
+              <button type="button" class="gauge-button gauge-moyen" data-severity="MOYEN" aria-pressed="false" aria-label="Filtrer les alertes ouvertes Moyen : 0">
+                <span class="gauge-visual">
+                  <svg viewBox="0 0 72 72" class="gauge-svg" aria-hidden="true">
+                    <circle class="gauge-track" cx="36" cy="36" r="30"></circle>
+                    <circle class="gauge-fill" id="gaugeMoyen" cx="36" cy="36" r="30" stroke-dasharray="188.5" stroke-dashoffset="188.5"></circle>
+                  </svg>
+                  <span id="countMoyen" class="gauge-count">0</span>
+                </span>
+                <span class="gauge-label"><svg class="gauge-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v6"/><circle cx="12" cy="16.5" r="1"/></svg>Moyen</span>
+              </button>
+              <button type="button" class="gauge-button gauge-faible" data-severity="FAIBLE" aria-pressed="false" aria-label="Filtrer les alertes ouvertes Faible : 0">
+                <span class="gauge-visual">
+                  <svg viewBox="0 0 72 72" class="gauge-svg" aria-hidden="true">
+                    <circle class="gauge-track" cx="36" cy="36" r="30"></circle>
+                    <circle class="gauge-fill" id="gaugeFaible" cx="36" cy="36" r="30" stroke-dasharray="188.5" stroke-dashoffset="188.5"></circle>
+                  </svg>
+                  <span id="countFaible" class="gauge-count">0</span>
+                </span>
+                <span class="gauge-label"><svg class="gauge-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6"/><circle cx="12" cy="8" r="1"/></svg>Faible</span>
+              </button>
+            </div>
+            <div id="chartSummaryText" class="dashboard-hint" aria-live="polite"></div>
+          </div>
+
+          <!-- État initial -->
+          <div id="emptyState" class="border border-app-border p-4 text-center text-slate-500 text-xs rounded-tool bg-app-panel">
+            Sélectionnez un fichier dans l'explorateur ou importez-en un, puis cliquez sur « Lancer l'analyse ».
+          </div>
+
+          <!-- Diagrammes interactifs sous le résumé -->
+          <div id="diagramsSection" class="hidden diagrams-section" role="region" aria-label="Diagrammes interactifs de l'analyse">
+            <div class="diagram-card">
+              <div class="diagram-title">Répartition par gravité</div>
+              <div class="donut-wrap">
+                <svg id="donutSeverity" class="donut-svg" viewBox="0 0 120 120" role="group" aria-label="Donut de répartition par gravité"></svg>
+                <div id="donutLegend" class="donut-legend"></div>
+              </div>
+            </div>
+            <div class="diagram-card">
+              <div class="diagram-title">Catégories OWASP / CWE</div>
+              <div id="categoryBars" class="diagram-bars"></div>
+            </div>
+            <div class="diagram-card">
+              <div class="diagram-title">Alertes par fichier</div>
+              <div id="fileBars" class="diagram-bars"></div>
+            </div>
+            <div class="diagram-card diagram-card-wide">
+              <div class="diagram-title">Évolution du score (dernières analyses)</div>
+              <div id="scoreCurveWrap" class="score-curve-wrap"></div>
+            </div>
+          </div>
+
+          <!-- Tableau de Performance & Qualité (replié par défaut) -->
+          <div id="perfCard" class="hidden bg-app-panel border border-app-border rounded-tool p-3 space-y-2">
+            <div class="flex items-center justify-between gap-2 border-b border-app-border pb-1.5">
+              <button id="btnTogglePerf" type="button" class="perf-toggle" aria-expanded="false" aria-controls="perfDetailsList">
+                <span class="perf-chevron" aria-hidden="true">▸</span>
+                <span class="text-xs font-semibold text-slate-300">Diagnostic de qualité du code</span>
+                <span class="text-[11px] text-slate-500 hidden sm:inline">Doublons, indentation et lignes vides</span>
+              </button>
+              <button id="btnCleanCode" type="button" class="text-xs px-2 py-0.5 bg-app-card hover:bg-slate-700 text-slate-300 rounded-tool border border-app-border">
+                Optimiser
+              </button>
+            </div>
+            <div id="perfStatusMessage" class="fix-status-message hidden" role="status" aria-live="polite"></div>
+            <div id="perfDetailsList" class="space-y-1 text-xs font-mono hidden"></div>
+          </div>
+
+          <!-- Tableau dense des résultats de détection -->
+          <div id="vulnSection" class="hidden space-y-2">
+            <div class="flex items-center justify-between text-xs">
+              <span class="font-semibold text-slate-300">Alertes de sécurité</span>
+              <div class="flex items-center gap-2">
+                <span id="vulnSummaryCount" class="text-[11px] text-slate-400 font-mono"></span>
+                <button id="btnExpandAll" type="button" class="text-[11px] text-slate-400 hover:text-slate-200 border border-app-border rounded-tool px-2 py-0.5">Tout afficher</button>
+                <button id="btnCollapseAll" type="button" class="text-[11px] text-slate-400 hover:text-slate-200 border border-app-border rounded-tool px-2 py-0.5">Tout replier</button>
+              </div>
+            </div>
+
+            <!-- Onglets de statut : ouvertes, corrigées, ignorées (faux positifs justifiés) -->
+            <div id="findingStatusTabs" class="finding-status-tabs" role="tablist" aria-label="Statut des alertes">
+              <button id="tabFindingsOpen" type="button" class="finding-status-tab is-active" role="tab" aria-selected="true" aria-controls="vulnListContainer" data-status-tab="open">Ouvertes <span id="countStatusOpen">0</span></button>
+              <button id="tabFindingsFixed" type="button" class="finding-status-tab" role="tab" aria-selected="false" aria-controls="vulnListContainer" data-status-tab="fixed">Corrigées <span id="countStatusFixed">0</span></button>
+              <button id="tabFindingsIgnored" type="button" class="finding-status-tab" role="tab" aria-selected="false" aria-controls="vulnListContainer" data-status-tab="false_positive">Ignorées <span id="countStatusIgnored">0</span></button>
+            </div>
+
+            <!-- Filtres, recherche et tri -->
+            <div class="findings-toolbar" role="search" aria-label="Filtrer et trier les alertes">
+              <input id="findingsSearch" type="search" class="findings-search" placeholder="Rechercher (règle, CWE, fichier, code…)" aria-label="Rechercher dans les alertes" autocomplete="off">
+              <select id="findingsSort" class="findings-select" aria-label="Trier les alertes">
+                <option value="severity">Tri : gravité</option>
+                <option value="line">Tri : ligne</option>
+                <option value="rule">Tri : règle</option>
+              </select>
+              <label class="findings-check" title="Masque les alertes marquées comme faux positif">
+                <input id="hideFalsePositives" type="checkbox">
+                <span>Masquer les faux positifs <span id="falsePositiveCount" class="text-slate-500"></span></span>
+              </label>
+            </div>
+
+            <div id="activeFilterBar" class="active-filter-bar hidden" aria-live="polite">
+              <span id="activeFilterText"></span>
+              <button id="btnResetFilters" type="button" class="active-filter-reset" aria-label="Réinitialiser les filtres">Réinitialiser</button>
+            </div>
+
+            <div id="vulnListContainer" class="border border-app-border bg-app-panel rounded-tool overflow-hidden">
+              <!-- Liste / Tableau dynamique rendu dans app.js -->
+            </div>
+          </div>
+
+          <!-- Synthèse Gemini AI -->
+          <div id="aiSummaryBox" class="hidden bg-app-panel border border-app-border rounded-tool p-3 space-y-2">
+            <div class="flex items-center justify-between border-b border-app-border pb-1.5">
+              <span class="text-xs font-semibold text-slate-300">Synthèse d'analyse Gemini</span>
+              <button id="btnAskAi" type="button" class="text-xs px-2 py-0.5 bg-app-card hover:bg-slate-700 text-slate-300 rounded-tool border border-app-border">
+                Générer
+              </button>
+            </div>
+            <div id="aiSummaryText" class="text-xs text-slate-400 leading-relaxed font-mono whitespace-pre-wrap">
+              Cliquez sur « Générer » pour obtenir une analyse complémentaire.
+            </div>
+          </div>
+
+          <!-- Plan de Remédiation : aperçu des différences, Tout corriger, Annuler -->
+          <div id="fixConfirmationSection" class="hidden bg-app-panel border border-app-border rounded-tool p-3 space-y-2" role="region" aria-label="Plan de remédiation">
+            <div class="flex items-center justify-between border-b border-app-border pb-1.5">
+              <span class="text-xs font-semibold text-slate-200">Plan de remédiation</span>
+              <span id="fixCountBadge" class="text-xs font-mono text-emerald-400">0 correctif disponible</span>
+            </div>
+            <p class="text-xs text-slate-400">
+              Aperçu des différences avant application. Les correctifs sont appliqués de la dernière ligne vers la première, puis une ré-analyse est lancée automatiquement.
+            </p>
+            <div id="fixDiffPreview" class="fix-diff-preview" aria-label="Aperçu des différences"></div>
+            <div id="fixManualMessage" class="fix-manual-message hidden" role="status"></div>
+            <div id="fixStatusMessage" class="fix-status-message hidden" role="status" aria-live="polite"></div>
+            <div class="flex flex-wrap items-center justify-end gap-2 pt-1">
+              <button id="btnDismissFix" type="button" class="px-2.5 py-1 bg-app-card hover:bg-slate-700 text-slate-300 rounded-tool border border-app-border text-xs">
+                Ignorer
+              </button>
+              <button id="btnUndoFix" type="button" class="hidden px-2.5 py-1 bg-app-card hover:bg-slate-700 text-amber-300 rounded-tool border border-amber-800 text-xs" aria-label="Annuler les corrections appliquées">
+                Annuler
+              </button>
+              <button id="btnConfirmFix" type="button" class="px-3 py-1 bg-emerald-700 hover:bg-emerald-600 text-white rounded-tool text-xs font-medium">
+                Tout corriger
+              </button>
+            </div>
+          </div>
+
+        </div>
+
+        <!-- ── VUE ÉDITEUR ────────────────────────────────────────────── -->
+        <div id="viewEditor" class="hidden flex-1 flex flex-col overflow-hidden p-3 gap-2">
+          <div class="flex items-center justify-between bg-app-panel border border-app-border rounded-tool px-3 py-1.5">
+            <span class="text-xs text-slate-400">Éditeur de code source</span>
+            <button id="btnRescan" type="button" class="px-2.5 py-1 bg-app-card hover:bg-slate-700 text-slate-200 rounded-tool border border-app-border text-xs">
+              Re-scanner
+            </button>
+          </div>
+          <div class="flex-1 border border-app-border rounded-tool overflow-hidden flex bg-app-bg">
+            <div id="editorGutter" class="w-12 bg-app-panel border-r border-app-border py-2 text-right font-mono text-[11px] text-slate-500 select-none overflow-hidden"></div>
+            <textarea id="codeEditorArea" spellcheck="false"
+              class="flex-1 p-2 font-mono text-xs text-slate-200 bg-app-bg focus:outline-none resize-none leading-relaxed select-text"></textarea>
+          </div>
+        </div>
+
+      </main>
+    </div>
+
+  </div>
+
+  <!-- Notification Toast -->
+  <div id="toast" class="fixed bottom-4 right-4 z-50 hidden">
+    <div id="toastContent" class="px-3 py-2 rounded-tool border border-app-border bg-app-panel text-slate-200 text-xs font-mono">
+      <span id="toastMsg"></span>
+    </div>
+  </div>
+
+  <script type="module">
+    import { scanCode, scanCodeAsync, OWASP_RULES } from './engine.js';
+    import * as VibeCheckQuality from './quality.js';
+    window.scanCode = scanCode;
+    window.scanCodeAsync = scanCodeAsync;
+    window.OWASP_RULES = OWASP_RULES;
+    window.VibeCheckQuality = VibeCheckQuality;
+
+    // Charger les scripts après que les exports soient sur window
+    const landingScript = document.createElement('script');
+    landingScript.src = 'landing.js';
+    document.body.appendChild(landingScript);
+
+    const s = document.createElement('script');
+    s.src = 'app.js';
+    document.body.appendChild(s);
+  </script>
+</body>
+</html>

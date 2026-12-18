@@ -1,0 +1,83 @@
+VIBECHECK SAST — REFONTE DE L'IDENTITÉ VISUELLE
+=================================================
+
+Ce dossier est un projet complet et autonome : il contient le backend
+(server.js, db.js, .env), le moteur, les tests, node_modules et la refonte
+de public/. Le dépôt d'origine n'a pas été modifié.
+
+1. VOIR LE RÉSULTAT
+-------------------
+Double-clique sur « apercu.cmd » (ou lance « node preview-app.mjs »).
+Le serveur réel démarre dans CE dossier sur http://localhost:3000 et le
+navigateur s'ouvre : accueil, « Essayer sans compte », tableau de bord
+complet (scan, jauges, diagrammes, correctifs, thème clair).
+
+Équivalent sans ouverture du navigateur : « npm start » dans ce dossier.
+Si le port 3000 est occupé, l'aperçu bascule sur 3100 : le mode invité et
+tout le tableau de bord fonctionnent, seule la connexion GitHub réelle
+nécessite le port 3000. Pour lancer sans ouvrir le navigateur : NO_OPEN=1.
+
+2. CE QUI A CHANGÉ
+------------------
+- public/index.html   : landing complète (hero, démo animée faille → correctif,
+                        playground, avant/après, statistiques, 3 étapes, footer)
+                        + bouton thème dans le tableau de bord.
+- public/style.css    : nouveau thème du tableau de bord (variables, clair/sombre,
+                        badges de gravité, diffs, tooltips, surcharges Tailwind).
+- public/landing.css  : styles de la landing (responsive, reduced-motion).
+- public/landing.js   : thème persistant (localStorage), apparition au scroll,
+                        démo hero via scanCode, playground local (scanCode dans
+                        le navigateur), compteurs animés.
+- public/bench-stats.js : statistiques générées par scripts/bench.js
+                        (fichier généré, ne pas modifier à la main).
+- scripts/bench.js    : benchmark reproductible sur les fixtures du dépôt
+                        (lit public/engine.js, aucune valeur codée en dur).
+- package.json        : copie du package.json du dépôt + script « bench ».
+- public/app.js et public/engine.js : copies NON modifiées du dépôt
+                        (logique backend, OAuth, invité, moteur inchangés).
+- preview-app.mjs / apercu.cmd : lanceur d'aperçu (démarre server.js ici).
+- Backend et projet : server.js, db.js, .env, package-lock.json, tests/,
+  fixtures (vuln.js, vuln2.py, demo_vulnerable_app.py), .git et node_modules
+  copiés du dépôt pour que ce dossier soit autonome. La base SQLite locale
+  (vibecheck.db*) n'a pas été copiée : elle se recrée au démarrage.
+
+3. STATISTIQUES AFFICHÉES
+-------------------------
+Elles proviennent toutes de « npm run bench » (ou « node scripts/bench.js »)
+lancé dans ce dossier :
+- lignes/seconde : débit moyen de scanCode sur 4 fixtures du dépôt
+  (vuln.js, vuln2.py, demo_vulnerable_app.py, tests/engine.test.js),
+  après échauffement, sur au moins 250 ms de mesure ;
+- nombre de règles : OWASP_RULES.length du moteur ;
+- couverture OWASP Top 10 : catégories réellement couvertes par ces règles
+  (9/10 aujourd'hui, A04 présente dans le top 10 mais aucune règle ne la
+  couvre : la landing l'indique explicitement sous les compteurs).
+Relance simplement « npm run bench » pour régénérer public/bench-stats.js.
+Tu peux aussi passer un autre dossier en argument :
+« node scripts/bench.js C:\chemin\vers\un\autre\depot ».
+
+4. TESTS EFFECTUÉS
+------------------
+- npm test dans ce dossier : 5/5 tests du moteur passent.
+- Vérification navigateur (Chrome headless) : 41/41 contrôles OK, aucune
+  erreur JS/console — landing (hero, démo, playground 4 exemples + 6 langages,
+  avant/après, compteurs, note A04, footer), thèmes clair/sombre + persistance,
+  tableau de bord invité (scan Remédiation, 4 jauges, donut, barres, 6
+  résultats, filtres, détail dépliable, 8 diffs, Tout corriger + Annuler).
+- public/app.js et public/engine.js : identiques au dépôt (SHA-256 vérifié).
+
+5. TRAVAILLER ICI / REPORTER VERS LE DÉPÔT
+------------------------------------------
+Ce dossier est désormais le dossier de travail : « npm start », « npm test »
+et « npm run bench » y fonctionnent directement. Le dépôt d'origine reste
+intact tant que tu ne le modifies pas.
+
+Si tu veux un jour reporter la refonte dans le dépôt d'origine :
+- y copier le contenu de public/ (index.html, style.css, landing.css,
+  landing.js, bench-stats.js) sans écraser app.js ni engine.js ;
+- y copier scripts/bench.js (créer le dossier scripts/ si besoin) ;
+- y ajouter la ligne "bench": "node scripts/bench.js" dans les scripts de
+  package.json, puis lancer « npm test » et « npm start » pour vérifier.
+Les captures d'écran « apercu-*.png » de ce dossier montrent le rendu final
+(accueil, playground, statistiques, footer, thème clair, tableau de bord
+sombre et clair).
