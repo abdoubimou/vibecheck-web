@@ -1,6 +1,6 @@
 // Fichier généré par scripts/bench.js — ne pas modifier à la main.
 window.VIBECHECK_BENCH = Object.freeze({
-  "generatedAt": "2026-12-18T11:57:30.896Z",
+  "generatedAt": "2026-12-25T20:45:33.891Z",
   "source": "scripts/bench.js",
   "files": [
     "vuln.js",
@@ -9,12 +9,12 @@ window.VIBECHECK_BENCH = Object.freeze({
     "tests/engine.test.js"
   ],
   "fileCount": 4,
-  "totalLines": 283,
-  "iterations": 110,
+  "totalLines": 472,
+  "iterations": 30,
   "warmupIterations": 5,
-  "durationMs": 273,
-  "linesPerSecond": 113888,
-  "rulesCount": 15,
+  "durationMs": 656,
+  "linesPerSecond": 21590,
+  "rulesCount": 20,
   "owaspCovered": 9,
   "owaspTotal": 10,
   "owaspPercent": 90,
@@ -32,5 +32,5 @@ window.VIBECHECK_BENCH = Object.freeze({
   "owaspMissing": [
     "A04"
   ],
-  "method": "scanCode sur les fixtures du dépôt, après échauffement, débit moyen sur 110 itérations."
+  "method": "scanCode sur les fixtures du dépôt, après échauffement, débit moyen sur 30 itérations."
 });

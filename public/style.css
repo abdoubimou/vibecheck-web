@@ -227,6 +227,7 @@ pre, code, textarea, .font-mono {
   background-color: var(--accent);
   width: 0%;
   border-radius: 0 !important;
+  transition: width 0.24s ease-out;
 }
 
 /* Badges de sévérité stricts et sobres (bordure 1px, pas de dégradé) */
@@ -307,6 +308,8 @@ pre, code, textarea, .font-mono {
 
 /* ── Panneau latéral repliable ───────────────────────────────── */
 .app-sidebar {
+  width: 340px;
+  max-width: 85vw;
   transition: width 0.2s ease, opacity 0.2s ease;
   overflow: hidden;
 }
@@ -657,6 +660,28 @@ pre, code, textarea, .font-mono {
   accent-color: var(--accent);
 }
 
+.ia-suggestion {
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.ia-badge {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.ia-titre {
+  font-weight: 600;
+}
+
+.ia-meta,
+.ia-texte {
+  color: var(--text-muted);
+}
+
 .active-filter-bar {
   display: flex;
   align-items: center;
@@ -816,6 +841,40 @@ pre, code, textarea, .font-mono {
 
 .finding-editor-btn:hover {
   background: var(--bg-active);
+}
+
+.finding-guided-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border: 1px solid color-mix(in srgb, var(--sev-medium) 60%, var(--border));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--sev-medium) 14%, transparent);
+  color: var(--sev-medium);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  vertical-align: middle;
+}
+
+.finding-guided-example {
+  margin: 0 0 6px;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--bg-panel);
+  color: var(--text-main);
+  font: inherit;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.finding-guided-note {
+  margin-top: 6px;
+  color: var(--text-muted);
+  font-size: 10px;
+  line-height: 1.4;
 }
 
 /* ── Diagrammes interactifs ──────────────────────────────────── */
@@ -1654,10 +1713,211 @@ header {
   gap: 6px;
 }
 
+/* ── Anneau de score animé (0,8 s) ───────────────────────────── */
+.score-ring-wrap {
+  position: relative;
+  width: 84px;
+  height: 84px;
+  margin: 0 auto 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.score-ring-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+}
+.score-ring-track {
+  fill: none;
+  stroke: var(--border);
+  stroke-width: 6;
+}
+.score-ring-fill {
+  fill: none;
+  stroke: var(--sev-fixed);
+  stroke-width: 6;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.8s cubic-bezier(0.22, 1, 0.36, 1), stroke 0.25s ease;
+}
+.score-ring-fill.is-low { stroke: var(--sev-critical); }
+.score-ring-fill.is-mid { stroke: var(--sev-high); }
+.score-ring-fill.is-high { stroke: var(--sev-fixed); }
+.score-label-row {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+.score-delta.is-gain-flash {
+  animation: score-gain-pop 0.3s ease-out 1;
+}
+@keyframes score-gain-pop {
+  0%   { opacity: 0.4; transform: scale(0.92); }
+  60%  { opacity: 1; transform: scale(1.06); }
+  100% { opacity: 1; transform: scale(1); }
+}
+
+/* ── Cartes d'alertes : apparition échelonnée, bordure & survol ─ */
+.findings-table tr.finding-row {
+  opacity: 0;
+  transform: translateY(6px);
+  animation: finding-row-in 0.22s ease-out forwards;
+  animation-delay: var(--row-delay, 0ms);
+  transition: transform 0.16s ease, background-color 0.16s ease;
+}
+.findings-table tr.finding-row:hover {
+  transform: translateY(-1px);
+}
+.findings-table tr.finding-row td:first-child {
+  border-left: 3px solid var(--border);
+}
+.findings-table tr.finding-row.sev-border-critique td:first-child { border-left-color: var(--sev-critical); }
+.findings-table tr.finding-row.sev-border-eleve td:first-child    { border-left-color: var(--sev-high); }
+.findings-table tr.finding-row.sev-border-moyen td:first-child    { border-left-color: var(--sev-medium); }
+.findings-table tr.finding-row.sev-border-faible td:first-child   { border-left-color: var(--sev-low); }
+@keyframes finding-row-in {
+  to { opacity: 1; transform: translateY(0); }
+}
+.finding-fixed-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-left: 6px;
+  color: var(--sev-fixed);
+  font-weight: 700;
+  animation: check-pop 0.25s ease-out 1;
+}
+@keyframes check-pop {
+  0%   { opacity: 0; transform: scale(0.5); }
+  70%  { opacity: 1; transform: scale(1.15); }
+  100% { opacity: 1; transform: scale(1); }
+}
+
+/* ── Mise en valeur d'un seul bouton principal à la fois ───────── */
+.is-primary-highlight {
+  background-color: #2563eb !important;
+  border-color: #3b82f6 !important;
+  color: #ffffff !important;
+  transition: background-color 0.18s ease, border-color 0.18s ease, opacity 0.18s ease;
+}
+.is-primary-highlight.is-fix-cta {
+  background-color: #15803d !important;
+  border-color: #22c55e !important;
+}
+.is-secondary-dim {
+  background-color: var(--bg-card) !important;
+  border-color: var(--border) !important;
+  color: var(--text-main) !important;
+}
+
+/* ── État vide accueillant ─────────────────────────────────────── */
+.empty-state-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+.empty-state-icon {
+  width: 34px;
+  height: 34px;
+  color: var(--accent);
+  opacity: 0.85;
+}
+
 /* Accessibilite : preferences de mouvement reduit */
 @media (prefers-reduced-motion: reduce) {
-  * {
+  *, *::before, *::after {
     animation: none !important;
     transition: none !important;
   }
+  .findings-table tr.finding-row {
+    opacity: 1 !important;
+    transform: none !important;
+  }
 }
+
+/* ── Messages, sections et boutons des opérations ─────────────── */
+.op-message {
+  --op: #58a6ff;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 7px 10px;
+  border: 1px solid color-mix(in srgb, var(--op) 45%, transparent);
+  border-left: 4px solid var(--op);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--op) 9%, transparent);
+  color: var(--text-main);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.op-message.hidden { display: none; }
+.op-message strong { color: var(--op); font-weight: 600; }
+.op-message.op-remediation { --op: #3fb950; }
+.op-message.op-optimisation { --op: #bc8cff; }
+[data-theme="light"] .op-message { --op: #0969da; }
+[data-theme="light"] .op-message.op-remediation { --op: #1a7f37; }
+[data-theme="light"] .op-message.op-optimisation { --op: #8250df; }
+.op-message > span::before { font-weight: 600; }
+.op-message.is-encours > span::before { content: 'En cours : '; }
+.op-message.is-reussi > span::before { content: 'Réussi : '; }
+.op-message.is-echec > span::before { content: 'Échec : '; color: var(--sev-critical); }
+.op-message.is-rien > span::before { content: 'Rien à faire : '; }
+.op-icone {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: var(--op);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.op-message.is-encours .op-icone { animation: op-pulse 1s ease-in-out infinite; }
+@keyframes op-pulse { 50% { opacity: 0.35; } }
+
+.op-cible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: 8px;
+}
+#fixConfirmationSection button:disabled,
+#btnStartMission:disabled,
+#btnRescan:disabled,
+#btnCleanCode:disabled { opacity: 0.5; }
+
+.history-meta { white-space: normal; overflow-wrap: anywhere; }
+
+/* Bulle de l'assistant rangée dans la barre d'onglets */
+#assistantDock { display: flex; align-items: center; gap: 6px; }
+#assistantDock .assistant-bulle {
+  position: relative;
+  right: auto;
+  bottom: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  width: auto;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 6px !important;
+}
+#assistantDock .assistant-bulle.hidden { display: none; }
+#assistantDock .assistant-bulle svg { width: 15px; height: 15px; }
+#assistantDock .assistant-bulle::after {
+  position: static;
+  transform: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+}
+#assistantDock .assistant-badge { top: -5px; right: -6px; min-width: 16px; height: 16px; font-size: 10px; }
+#assistantDock .assistant-nudge { position: static; padding: 2px 8px; max-width: none; white-space: nowrap; }
+@media (max-width: 1100px) { #assistantDock .assistant-nudge { display: none; } }
+#appScreen #viewReport { padding-bottom: 24px; scroll-padding-bottom: 24px; }

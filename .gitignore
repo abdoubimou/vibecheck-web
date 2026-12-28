@@ -5,3 +5,21 @@ node_modules/
 vibecheck.db
 vibecheck.db-shm
 vibecheck.db-wal
+clé openrouter.txt
+
+# Échantillons de travail volontairement vulnérables (gardés en local)
+/vuln
+/vuln.js
+/vuln2.py
+/secured_vuln2*.py
+/demo_vulnerable_app.py
+/ai_intervention.js
+/tests/corpus/
+
+# Sauvegardes et brouillons locaux
+/copie-avant-debug/
+/sauvegarde-moteur/
+/vibecheck-refonte.rar
+/prompt.txt
+/prompt2.txt
+/test-gemini.js

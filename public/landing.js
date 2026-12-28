@@ -49,13 +49,14 @@
       nodes.forEach(function (node) { node.classList.add('is-visible'); });
       return;
     }
+    var scrollRoot = document.getElementById('authScreen') || null;
     var observer = new IntersectionObserver(function (entries) {
       entries.forEach(function (entry) {
         if (!entry.isIntersecting) return;
         entry.target.classList.add('is-visible');
         observer.unobserve(entry.target);
       });
-    }, { threshold: 0.12, rootMargin: '0px 0px -40px 0px' });
+    }, { root: scrollRoot, threshold: 0.08, rootMargin: '0px' });
     nodes.forEach(function (node) { observer.observe(node); });
   }
 

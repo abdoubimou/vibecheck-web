@@ -21,7 +21,10 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import SqliteStore from 'better-sqlite3-session-store';
 import { db, upsertUser } from './db.js';
-import { OWASP_RULES, scanCodeAsync } from './public/engine.js';
+import { OWASP_RULES, scanCodeAsync } from './public/engine-hybrid.js';
+import { computeSecurityScore } from './public/quality.js';
+import { analyserOptimisation } from './public/optimisation.js';
+import { completerAvecIA, corrigerAvecIA, optimiserAvecIA, repondreAvecIA, ErreurIA } from './ia.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -126,6 +129,9 @@ app.use((req, res, next) => {
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0');
   res.setHeader('Pragma', 'no-cache');
   res.setHeader('Expires', '0');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'same-origin');
   next();
 });
 
@@ -278,9 +284,14 @@ app.get('/auth/github/callback', async (req, res) => {
     return res.redirect(`/index.html?error=${encodeURIComponent(error)}`);
   }
 
-  // Étape 1 : Validation CSRF state
+  // Étape 1 : Validation CSRF state (comparaison en temps constant)
   const sessionState = req.session?.oauthState;
-  const stateValid = Boolean(state && sessionState && state === sessionState);
+  let stateValid = false;
+  if (typeof state === 'string' && typeof sessionState === 'string' && state.length > 0 && sessionState.length > 0) {
+    const a = Buffer.from(state, 'utf8');
+    const b = Buffer.from(sessionState, 'utf8');
+    stateValid = a.length === b.length && crypto.timingSafeEqual(a, b);
+  }
 
   if (DEBUG_AUTH) {
     const recvTrunc = state ? state.substring(0, 6) + '...' : 'aucun';
@@ -759,10 +770,13 @@ function cleanUntrusted(value, max = 120) {
 
 async function callGemini(apiKey, prompt) {
   const response = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${apiKey}`,
+    `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`,
     {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey
+      },
       signal: AbortSignal.timeout(30000),
       body: JSON.stringify({
         contents: [{ parts: [{ text: prompt }] }],
@@ -792,10 +806,43 @@ async function callGemini(apiKey, prompt) {
   return { raw, parsed };
 }
 
+// Rate-limit léger par session/IP sur POST /api/analyze (10 req / 60 s)
+const ANALYZE_WINDOW_MS = 60_000;
+const ANALYZE_MAX_REQS = 10;
+const analyzeHits = new Map();
+
+function checkAnalyzeRateLimit(key) {
+  const now = Date.now();
+  const timestamps = (analyzeHits.get(key) || []).filter(t => now - t < ANALYZE_WINDOW_MS);
+  if (timestamps.length >= ANALYZE_MAX_REQS) {
+    analyzeHits.set(key, timestamps);
+    return false;
+  }
+  timestamps.push(now);
+  analyzeHits.set(key, timestamps);
+  if (analyzeHits.size > 500) {
+    for (const [k, list] of analyzeHits.entries()) {
+      if (list.every(t => now - t >= ANALYZE_WINDOW_MS)) analyzeHits.delete(k);
+    }
+  }
+  return true;
+}
+
 app.post('/api/analyze', requireSession, async (req, res) => {
+  const rateKey = req.session?.id || req.ip || 'anon';
+  if (!checkAnalyzeRateLimit(rateKey)) {
+    return res.status(429).json({ error: 'Trop de requêtes d\'analyse. Patientez une minute.' });
+  }
+
   const { code, language, filename, findings } = req.body || {};
   if (typeof code !== 'string' || !code.trim()) {
     return res.status(400).json({ error: 'Paramètre code manquant ou invalide.' });
+  }
+
+  if (Buffer.byteLength(code, 'utf8') > MAX_FILE_SIZE) {
+    return res.status(413).json({
+      error: `Le code dépasse le plafond maximal d'analyse (1 Mo). Taille : ${(Buffer.byteLength(code, 'utf8') / 1024).toFixed(1)} Ko.`
+    });
   }
 
   const apiKey = process.env.GEMINI_API_KEY;
@@ -854,6 +901,52 @@ Vérifie chaque finding par rapport au code : retire les faux positifs, corrige 
   }
 });
 
+// ─── 10 bis. Complément IA facultatif : suggestions hors score, après le moteur ──
+const estTexte = v => typeof v === 'string' && v.trim() !== '';
+const estLigne = v => Number.isInteger(v) && v >= 1;
+const nomFichier = v => (estTexte(v) ? v : undefined);
+
+function routeIA(chemin, estValide, traiter) {
+  app.post(chemin, requireSession, async (req, res) => {
+    const corps = req.body || {};
+    if (!estValide(corps)) return res.status(400).json({ error: 'Paramètres manquants ou invalides.' });
+    if (!checkAnalyzeRateLimit(`ia:${req.session.id}`)) {
+      return res.status(429).json({ error: 'Trop de requêtes IA. Patientez une minute.' });
+    }
+    try {
+      res.json(await traiter(corps));
+    } catch (err) {
+      console.warn('[IA]', chemin, err.message);
+      if (err instanceof ErreurIA) return res.status(err.statut).json({ error: err.message });
+      res.status(502).json({ error: 'IA indisponible ou réponse inutilisable.' });
+    }
+  });
+}
+
+routeIA('/api/ia/completer', c => estTexte(c.code), async ({ code, filename, findings }) => ({
+  suggestions: await completerAvecIA({
+    code,
+    fichier: nomFichier(filename),
+    alertes: (Array.isArray(findings) ? findings : []).slice(0, 500)
+      .map(f => ({ regle: f?.ruleId, ligne: f?.line }))
+  })
+}));
+
+routeIA('/api/ia/corriger', c => estTexte(c.fragment) && estTexte(c.regle) && estLigne(c.ligne),
+  async ({ fragment, filename, regle, titre, ligne }) => ({
+    fragment: await corrigerAvecIA({ fragment, fichier: nomFichier(filename), regle, titre, ligne })
+  }));
+
+routeIA('/api/ia/optimiser', c => estTexte(c.code), async ({ code, filename }) => ({
+  code: await optimiserAvecIA({ code, fichier: nomFichier(filename) })
+}));
+
+routeIA('/api/ia/question', c => estTexte(c.question) && estTexte(c.extrait) && estLigne(c.debut)
+  && estTexte(c.alerte?.regle) && estLigne(c.alerte.ligne),
+  async ({ question, alerte, extrait, debut, filename }) => ({
+    reponse: await repondreAvecIA({ question, alerte, extrait, debut, fichier: nomFichier(filename) })
+  }));
+
 // ─── 11. Gestion des Scans en temps réel (SSE) & Annulation ──────────────────
 const activeScans = new Map();
 
@@ -864,6 +957,23 @@ function sendSSE(res, eventName, data) {
 
 // 11.1 Démarrage du scan : vérifie unicité, génère scanId rattaché à la session
 app.post('/api/scan/start', requireSession, (req, res) => {
+  const codeBytes = typeof req.body?.code === 'string' ? Buffer.byteLength(req.body.code, 'utf8') : 0;
+  if (codeBytes > MAX_FILE_SIZE) {
+    return res.status(413).json({
+      error: `Le code dépasse le plafond maximal d'analyse (1 Mo). Taille : ${(codeBytes / 1024).toFixed(1)} Ko.`
+    });
+  }
+  if (Array.isArray(req.body?.files)) {
+    for (const f of req.body.files) {
+      if (f && typeof f.code === 'string' && Buffer.byteLength(f.code, 'utf8') > MAX_FILE_SIZE) {
+        const nom = typeof f.filename === 'string' && f.filename.trim() ? f.filename : 'source.code';
+        return res.status(413).json({
+          error: `Le fichier ${nom} dépasse le plafond maximal d'analyse (1 Mo).`
+        });
+      }
+    }
+  }
+
   // Limite stricte : un seul scan actif par session
   for (const [id, s] of activeScans.entries()) {
     if (s.sessionId === req.session.id && !s.cancelled && s.status === 'running') {
@@ -873,15 +983,30 @@ app.post('/api/scan/start', requireSession, (req, res) => {
     }
   }
 
-  const { code, filename, files, language, mission = 'analyser', rigor = 'standard' } = req.body;
+  const MAX_SCAN_FILES = 50;
+  const ALLOWED_RIGORS = new Set(['rapide', 'standard', 'approfondi']);
+  const { code, filename, files, language, mission = 'analyser', rigor = 'standard' } = req.body || {};
   if (typeof code !== 'string' && (!Array.isArray(files) || files.length === 0)) {
     return res.status(400).json({ error: 'Code source manquant.' });
   }
 
+  const safeRigor = ALLOWED_RIGORS.has(rigor) ? rigor : 'standard';
+  if (Array.isArray(files) && files.length > MAX_SCAN_FILES) {
+    return res.status(400).json({ error: `Trop de fichiers (maximum ${MAX_SCAN_FILES} par scan).` });
+  }
+
   const scanId = crypto.randomUUID();
   const fileList = Array.isArray(files) && files.length > 0
-    ? files
+    ? files.filter(f => f && typeof f.code === 'string').map(f => ({
+        code: f.code,
+        filename: typeof f.filename === 'string' && f.filename.trim() ? f.filename : 'source.code',
+        name: typeof f.name === 'string' ? f.name : undefined
+      }))
     : [{ code: code || '', filename: filename || 'source.code' }];
+
+  if (fileList.length === 0) {
+    return res.status(400).json({ error: 'Aucun fichier valide à analyser.' });
+  }
 
   const scanRecord = {
     scanId,
@@ -892,7 +1017,7 @@ app.post('/api/scan/start', requireSession, (req, res) => {
     files: fileList,
     language: language || 'text',
     mission,
-    rigor,
+    rigor: safeRigor,
     status: 'running',
     cancelled: false,
     createdAt: Date.now()
@@ -949,6 +1074,9 @@ app.get('/api/scan/:scanId/events', requireSession, async (req, res) => {
     : OWASP_RULES;
   const rulesPerFile = activeRules.length + (scan.rigor === 'approfondi' ? 1 : 0);
   const totalUnits = totalFiles * rulesPerFile;
+  // Cadence de révélation : chaque étape réelle du moteur est espacée pour que
+  // la barre progresse de façon visible, sans dépasser ~3,6 s de pauses au total.
+  const paceDelayMs = Math.max(0, Math.min(200, Math.floor(3600 / Math.max(1, totalUnits))));
   let completedUnits = 0;
   let totalLines = 0;
   const scanStartedAt = Date.now();
@@ -988,7 +1116,8 @@ app.get('/api/scan/:scanId/events', requireSession, async (req, res) => {
         });
       }, {
         rigor: scan.rigor === 'rapide' ? 'rapide' : scan.rigor === 'approfondi' ? 'approfondi' : 'standard',
-        shouldStop: () => scan.cancelled
+        shouldStop: () => scan.cancelled,
+        stepDelayMs: paceDelayMs
       });
     }
 
@@ -1000,37 +1129,13 @@ app.get('/api/scan/:scanId/events', requireSession, async (req, res) => {
       return;
     }
 
-    // Calcul des métriques de performance et qualité
+    // Optimisation du code : module pur partagé avec le navigateur.
+    // Séparée de la sécurité ; les conseils ne modifient jamais le code.
     const primaryCode = filesToScan[0]?.code || scan.code || '';
-    const lines = primaryCode.split('\n');
-    const perfIssues = [];
-    let deductions = 0;
-    let dupes = 0;
-    for (let i = 1; i < lines.length; i++) {
-      if (lines[i].trim().length > 3 && lines[i].trim() === lines[i - 1].trim()) dupes++;
-    }
-    if (dupes > 0) {
-      perfIssues.push({ title: `${dupes} ligne(s) dupliquée(s)`, desc: 'Répétitions consécutives' });
-      deductions += dupes * 5;
-    }
+    const optimisation = analyserOptimisation(primaryCode, filesToScan[0]?.name || scan.filename || 'source.code');
+    const perfScore = optimisation.perfScore;
 
-    let blankRun = 0, excessBlanks = 0;
-    lines.forEach(l => { blankRun = l.trim() === '' ? blankRun + 1 : 0; if (blankRun >= 3) excessBlanks++; });
-    if (excessBlanks > 0) {
-      perfIssues.push({ title: `${excessBlanks} bloc(s) de lignes vides`, desc: 'Espacement' });
-      deductions += excessBlanks * 3;
-    }
-
-    const perfScore = Math.max(0, 100 - deductions);
-
-    let secScore = 100;
-    allFindings.forEach(f => {
-      if (f.severity === 'CRITIQUE') secScore -= 25;
-      else if (f.severity === 'ÉLEVÉ') secScore -= 15;
-      else if (f.severity === 'MOYEN') secScore -= 10;
-      else if (f.severity === 'FAIBLE') secScore -= 5;
-    });
-    secScore = Math.max(0, secScore);
+    const secScore = computeSecurityScore(allFindings.map(f => ({ severity: f.severity, status: 'open' })));
 
     scan.status = 'completed';
     sendSSE(res, 'complete', {
@@ -1039,7 +1144,13 @@ app.get('/api/scan/:scanId/events', requireSession, async (req, res) => {
       findings: allFindings,
       findingsCount: allFindings.length,
       secScore,
-      perfResult: { perfScore, issues: perfIssues },
+      perfResult: {
+        perfScore,
+        issues: optimisation.issues,
+        fixes: optimisation.fixes,
+        conseils: optimisation.conseils,
+        counts: optimisation.counts
+      },
       mission: scan.mission,
       rigor: scan.rigor,
       durationMs: Date.now() - scanStartedAt,
@@ -1083,6 +1194,7 @@ app.get('/health', (req, res) => {
     status: 'ok',
     port: PORT,
     gemini: !!process.env.GEMINI_API_KEY,
+    openrouter: !!process.env.OPENROUTER_API_KEY,
     oauth: isOAuthConfigured,
     db: 'sqlite'
   });
@@ -1113,13 +1225,19 @@ const server = app.listen(PORT, () => {
   console.log(`  =========================================\n`);
 });
 
-// En cas de port déjà occupé : quitter immédiatement sans en chercher un autre
+// En cas de port déjà occupé ou réservé : quitter immédiatement sans en chercher un autre
 server.on('error', (err) => {
   if (err.code === 'EADDRINUSE') {
     console.error(`\n❌ [ERREUR : PORT ${PORT} DÉJÀ OCCUPÉ]`);
     console.error(`   Le port ${PORT} spécifié dans .env est actuellement utilisé par un autre processus.`);
     console.error(`   Le serveur ne changera JAMAIS de port automatiquement.`);
     console.error(`   👉 Veuillez libérer le port ${PORT} (arrêter le processus existant) avant de relancer.\n`);
+    process.exit(1);
+  } else if (err.code === 'EACCES') {
+    console.error(`\n❌ [ERREUR : PORT ${PORT} RÉSERVÉ OU ACCÈS REFUSÉ (EACCES)]`);
+    console.error(`   Le port ${PORT} est probablement dans une plage exclue/réservée par Windows (Hyper-V, WSL2, WinNAT).`);
+    console.error(`   👉 Vérifiez avec : netsh interface ipv4 show excludedportrange protocol=tcp`);
+    console.error(`   👉 Ou lancez apercu.cmd qui choisira automatiquement un autre port libre.\n`);
     process.exit(1);
   } else {
     console.error(`\n❌ [ERREUR SERVEUR]`, err.message);

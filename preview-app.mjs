@@ -19,31 +19,61 @@ if (!fs.existsSync(serverFile)) {
   process.exit(1);
 }
 
-// ── Choisir un port libre (3000 en priorité pour que le callback OAuth corresponde) ──
-function canConnect(host, port) {
+// ── Choisir un port libre et bindable (3000 en priorité pour OAuth) ───────────
+const CANDIDATE_PORTS = [3000, 3100, 3200, 3300, 4000, 4100, 4200, 5000, 8080];
+
+function probeBind(port) {
   return new Promise(resolve => {
-    const socket = net.connect({ port, host });
-    const done = value => { socket.destroy(); resolve(value); };
-    socket.setTimeout(450);
-    socket.once('connect', () => done(true));
-    socket.once('timeout', () => done(false));
-    socket.once('error', () => done(false));
+    const tester = net.createServer();
+    tester.unref();
+    tester.once('error', err => {
+      resolve({ ok: false, code: err.code || 'UNKNOWN', message: err.message });
+    });
+    // Même mode d'écoute que Express `app.listen(PORT)`
+    // Permet de détecter à la fois EADDRINUSE (occupé) et EACCES (port réservé/exclu Windows).
+    tester.listen({ port, exclusive: true }, () => {
+      tester.close(() => resolve({ ok: true, code: null, message: null }));
+    });
   });
 }
 
-async function isPortFree(port) {
-  if (await canConnect('127.0.0.1', port)) return false;
-  if (await canConnect('::1', port)) return false;
-  return true;
+function describePortError(code) {
+  if (code === 'EADDRINUSE') return 'déjà occupé';
+  if (code === 'EACCES') return 'réservé/exclu par Windows (Hyper-V, WSL ou droits)';
+  return `indisponible (${code})`;
 }
 
 async function pickPort() {
-  const forced = Number(process.env.VIBECHECK_PREVIEW_PORT);
-  if (forced) return { port: forced, oauthReady: forced === 3000 };
-  if (await isPortFree(3000)) return { port: 3000, oauthReady: true };
-  if (await isPortFree(3100)) return { port: 3100, oauthReady: false };
-  if (await isPortFree(3200)) return { port: 3200, oauthReady: false };
-  throw new Error('Aucun port libre parmi 3000, 3100 et 3200.');
+  const rawForced = process.env.VIBECHECK_PREVIEW_PORT;
+  if (rawForced) {
+    const forced = Number(rawForced);
+    if (!Number.isInteger(forced) || forced <= 0 || forced > 65535) {
+      throw new Error(`VIBECHECK_PREVIEW_PORT invalide : "${rawForced}".`);
+    }
+    const check = await probeBind(forced);
+    if (!check.ok) {
+      throw new Error(
+        `Le port forcé ${forced} est ${describePortError(check.code)}. ` +
+        `Vérifiez avec : netsh interface ipv4 show excludedportrange protocol=tcp`
+      );
+    }
+    return { port: forced };
+  }
+
+  const skipped = [];
+  for (const port of CANDIDATE_PORTS) {
+    const check = await probeBind(port);
+    if (check.ok) {
+      return { port };
+    }
+    skipped.push({ port, code: check.code });
+  }
+
+  const details = skipped.map(s => `${s.port} (${describePortError(s.code)})`).join(', ');
+  throw new Error(
+    `Aucun port libre utilisable parmi : ${details}.\n` +
+    `         Vérifiez les plages exclues Windows : netsh interface ipv4 show excludedportrange protocol=tcp`
+  );
 }
 
 function openBrowser(url) {
@@ -57,19 +87,14 @@ function openBrowser(url) {
 }
 
 let serverProcess = null;
+let browserTimer = null;
 
 try {
-  const { port, oauthReady } = await pickPort();
+  const { port } = await pickPort();
   const url = `http://localhost:${port}`;
 
   console.log('\n[aperçu] Dossier :', appRoot);
   console.log(`[aperçu] Démarrage du serveur réel sur ${url}`);
-  if (!oauthReady) {
-    console.log('[aperçu] Le port 3000 est occupé : la connexion GitHub n\'est pas testable ici,');
-    console.log('         mais le mode « Essayer sans compte » et tout le tableau de bord fonctionnent.');
-  } else {
-    console.log('[aperçu] Port 3000 disponible : la connexion GitHub et le mode invité fonctionnent.');
-  }
   console.log('[aperçu] Ctrl+C pour arrêter.\n');
 
   serverProcess = spawn(process.execPath, [serverFile], {
@@ -79,16 +104,18 @@ try {
   });
 
   serverProcess.on('exit', code => {
+    if (browserTimer) clearTimeout(browserTimer);
     process.exit(code ?? 0);
   });
 
   serverProcess.on('error', err => {
+    if (browserTimer) clearTimeout(browserTimer);
     console.error('[aperçu] Impossible de démarrer le serveur :', err.message);
     process.exit(1);
   });
 
   // Laisser au serveur le temps d'écouter avant d'ouvrir le navigateur.
-  setTimeout(() => { if (!process.env.NO_OPEN) openBrowser(url); }, 1400);
+  browserTimer = setTimeout(() => { if (!process.env.NO_OPEN) openBrowser(url); }, 1400);
 
   const stop = () => {
     if (serverProcess && !serverProcess.killed) serverProcess.kill();

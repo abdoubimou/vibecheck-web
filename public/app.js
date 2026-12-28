@@ -7,7 +7,7 @@
  * 3. Déconnexion stricte avec purge de session serveur et vidage mémoire client
  * 4. Vérification d'authentification à chaque chargement / navigation (anti-bfcache)
  * 5. Validation explicite de correction via grand bouton de confirmation en bas de page
- * 6. Moteur de détection heuristique renforcé (15 règles OWASP Top 10)
+ * 6. Moteur de détection heuristique renforcé (20 règles OWASP Top 10)
  */
 
 const BACKEND = ''; // Même origine servi par server.js
@@ -26,21 +26,82 @@ const STATE = {
   qualityThreshold: null,
   perfResult: { perfScore: 100, issues: [] },
   activeTab: 'report',
-  lastSecScore: 100,
+  lastSecScore: null,
   hasPreviousScan: false,
   selectedMission: 'analyser',
   selectedRigor: 'standard',
   isScanning: false,
   lastScanStats: null,
   undoFix: null,
-  keepFixPanel: false
+  keepFixPanel: false,
+  fixesApplied: 0,
+  fixesRemaining: 0
 };
+
+function resetScoreDisplay() {
+  STATE.lastSecScore = null;
+  const scoreOwasp = document.getElementById('scoreOwasp');
+  if (scoreOwasp) {
+    scoreOwasp.textContent = '—';
+    scoreOwasp.className = 'text-xs font-semibold text-slate-300';
+  }
+  const scorePerf = document.getElementById('scorePerf');
+  if (scorePerf) {
+    scorePerf.textContent = '—';
+    scorePerf.className = 'text-xs font-semibold text-slate-300';
+  }
+  const secVal = document.getElementById('securityScoreValue');
+  if (secVal) secVal.textContent = '—';
+  const scoreRing = document.getElementById('securityScoreRing');
+  if (scoreRing) {
+    scoreRing.setAttribute('stroke-dashoffset', '213.6');
+    scoreRing.className.baseVal = 'score-ring-fill';
+  }
+  const risk = document.getElementById('badgeGlobalRisk');
+  if (risk) {
+    risk.textContent = 'Non analysé';
+    risk.className = 'text-[11px] font-mono font-medium px-1.5 py-0.5 rounded-tool border border-app-border text-slate-400';
+  }
+  const deltaBox = document.getElementById('scoreDelta');
+  if (deltaBox) {
+    deltaBox.classList.add('hidden');
+    deltaBox.textContent = '';
+  }
+  updatePrimaryActionHighlight(0);
+}
+
+function updatePrimaryActionHighlight(fixCount) {
+  const btnImport = document.getElementById('btnImportFileLabel');
+  const btnScan = document.getElementById('btnStartMission');
+  const btnFix = document.getElementById('btnConfirmFix');
+  const hasCode = Boolean((STATE.currentFile?.code || document.getElementById('codeEditorArea')?.value || '').trim());
+  const hasFixes = Number(fixCount) > 0;
+  [btnImport, btnScan, btnFix].forEach(el => {
+    if (!el) return;
+    el.classList.remove('is-primary-highlight', 'is-fix-cta', 'is-secondary-dim');
+  });
+  if (!hasCode) {
+    btnImport?.classList.add('is-primary-highlight');
+    btnScan?.classList.add('is-secondary-dim');
+    btnFix?.classList.add('is-secondary-dim');
+  } else if (hasFixes) {
+    btnImport?.classList.add('is-secondary-dim');
+    btnScan?.classList.add('is-secondary-dim');
+    btnFix?.classList.add('is-primary-highlight', 'is-fix-cta');
+  } else {
+    btnImport?.classList.add('is-secondary-dim');
+    btnScan?.classList.add('is-primary-highlight');
+    btnFix?.classList.add('is-secondary-dim');
+  }
+}
 
 let CURRENT_ACTIVE_SCAN_ID = null;
 let CURRENT_SSE_SOURCE = null;
 let _toastTimer = null;
 let _progressHideTimer = null;
 let LOCAL_SCAN_TOKEN = null;
+let ASSISTANT_UI = null;
+const CORRECTION_PLAN_CACHE = new Map();
 
 const SEVERITY_KEYS = ['CRITIQUE', 'ÉLEVÉ', 'MOYEN', 'FAIBLE'];
 const LIVE_SEVERITY_IDS = {
@@ -232,13 +293,28 @@ function recomputeQualityState() {
  * Applique les statuts mémorisés aux résultats d'un scan, marque comme
  * corrigées les alertes ouvertes disparues, puis recalcule seuil et score.
  */
+/** Compare l'analyse qui vient de finir à la précédente, puis la garde comme référence. */
+function comparerAvec(precedente, securite) {
+  STATE.derniereAnalyse = {
+    fichier: STATE.currentFile.name || 'source.code',
+    code: STATE.currentFile.code || '',
+    securite,
+    performance: STATE.perfResult.perfScore
+  };
+  const comparaison = window.VibeCheckFichier?.comparerAnalyses(precedente, STATE.derniereAnalyse);
+  return comparaison && { ...comparaison, securiteAvant: comparaison.comparable ? precedente.securite : undefined };
+}
+
 function applyScanFindings(rawFindings, code, filename, options = {}) {
   const q = QUALITY;
   const source = String(code ?? STATE.currentFile.code ?? '');
   const file = filename || STATE.currentFile.name || 'source.code';
   const raw = (Array.isArray(rawFindings) ? rawFindings : []).map(f => ({ ...f, file: f.file || file }));
 
-  if (options.reset) {
+  // Les alertes d'un autre fichier ne sont pas des alertes « corrigées » de celui-ci
+  const autreFichier = STATE.fichierAnalyse !== undefined && STATE.fichierAnalyse !== file;
+  STATE.fichierAnalyse = file;
+  if (options.reset || autreFichier) {
     STATE.previousCurrentFindings = [];
     STATE.resolvedFindings = [];
   }
@@ -334,7 +410,7 @@ function scheduleQualityReanalysis() {
   if (_qualityReanalyzeTimer) clearTimeout(_qualityReanalyzeTimer);
   _qualityReanalyzeTimer = setTimeout(() => {
     _qualityReanalyzeTimer = null;
-    if (!STATE.isScanning) runFullAudit();
+    if (!operationEnCours()) runFullAudit('analyse', { silencieux: true });
   }, 350);
 }
 
@@ -467,14 +543,14 @@ function renderHistory() {
     item.className = 'px-3 py-2 flex items-center justify-between hover:bg-app-active cursor-pointer group';
 
     const info = document.createElement('div');
-    info.className = 'truncate flex-1';
+    info.className = 'flex-1 min-w-0';
 
     const nameDiv = document.createElement('div');
     nameDiv.className = 'text-slate-200 truncate font-mono';
     nameDiv.textContent = h.filename; // textContent uniquement
 
     const metaDiv = document.createElement('div');
-    metaDiv.className = 'text-slate-400 text-[10px]';
+    metaDiv.className = 'history-meta text-slate-400 text-[10px]';
     const openCount = h.vulns ?? (h.findings || []).length;
     const thresholdLabel = h.threshold
       ? (h.threshold.thresholdMet ? ' · seuil atteint' : ' · seuil non atteint')
@@ -506,7 +582,21 @@ function renderHistory() {
   });
 }
 
+// Une entrée d'historique contient les alertes courantes ET les alertes corrigées
+// « fantômes » (resolvedFindings). Seules les alertes courantes doivent être
+// repassées comme détections brutes, sinon applyScanFindings rouvre les corrigées.
+function splitHistoryFindings(findings, resolvedFindings) {
+  const list = Array.isArray(findings) ? findings : [];
+  const resolved = Array.isArray(resolvedFindings) ? resolvedFindings : [];
+  const resolvedFps = new Set(resolved.map(f => f?.fingerprint).filter(Boolean));
+  return {
+    current: list.filter(f => f && !(f.fingerprint && resolvedFps.has(f.fingerprint))),
+    resolved
+  };
+}
+
 function restoreFromHistory(h) {
+  preparePendingScan(h.filename); // arrête l'opération en cours et efface messages et aperçus
   const q = QUALITY;
   if (q.mergeStatusStores && h.statuses) {
     STATE.findingStatuses = q.mergeStatusStores(STATE.findingStatuses, h.statuses);
@@ -516,9 +606,12 @@ function restoreFromHistory(h) {
   STATE.perfResult = h.perfResult || { perfScore: 100, issues: [] };
   STATE.lastScanStats = h.scanStats || null;
   STATE.qualityThreshold = h.threshold || null;
-  applyScanFindings(h.findings || [], h.code || '', h.filename || 'code_source', {
+  STATE.fixesApplied = 0;
+  STATE.fixesRemaining = 0;
+  const saved = splitHistoryFindings(h.findings, h.resolvedFindings);
+  applyScanFindings(saved.current, h.code || '', h.filename || 'code_source', {
     reset: true,
-    resolvedFindings: h.resolvedFindings || []
+    resolvedFindings: saved.resolved
   });
   STATE.hasPreviousScan = true;
   renderScanSummary();
@@ -529,7 +622,6 @@ function restoreFromHistory(h) {
 
   showResults();
   renderReportView(STATE.lastSecScore, h.perfResult?.perfScore ?? 100);
-  if (h.aiSummary) document.getElementById('aiSummaryText').textContent = h.aiSummary;
 }
 
 // ── Authentification & Gestion de Session Serveur (Exigences 1 & 2) ───────────
@@ -626,8 +718,11 @@ function purgeClientSessionData() {
   STATE.qualityThreshold = null;
   STATE.projectFiles = [];
   STATE.perfResult = { perfScore: 100, issues: [] };
-  STATE.lastSecScore = 100;
+  STATE.fixesApplied = 0;
+  STATE.fixesRemaining = 0;
+  resetScoreDisplay();
   STATE.hasPreviousScan = false;
+  STATE.derniereAnalyse = null;
   STATE.isScanning = false;
   STATE.lastScanStats = null;
   document.getElementById('qualityBanner')?.classList.add('hidden');
@@ -638,7 +733,8 @@ function purgeClientSessionData() {
   STATE.keepFixPanel = false;
   document.getElementById('btnUndoFix')?.classList.add('hidden');
   document.getElementById('fixDiffPreview') && (document.getElementById('fixDiffPreview').textContent = '');
-  setFixStatus('', 'info');
+  effacerMessages();
+  STATE.correctifsDisponibles = null;
   document.getElementById('fixManualMessage')?.classList.add('hidden');
 
   // Purge de l'historique local (code source, findings, synthèses IA, statuts)
@@ -692,12 +788,18 @@ function purgeClientSessionData() {
   const fileCount = document.getElementById('repoFileCount');
   if (fileCount) fileCount.textContent = '0 fichier';
 
-  document.getElementById('emptyState')?.classList.remove('hidden');
+  const emptyState = document.getElementById('emptyState');
+  const emptyText = document.getElementById('emptyStateText');
+  if (emptyText) {
+    emptyText.textContent = "Importez un fichier ou choisissez-en un dans l'explorateur pour démarrer l'analyse.";
+  }
+  if (emptyState) emptyState.classList.remove('hidden');
   document.getElementById('severityChart')?.classList.add('hidden');
   document.getElementById('diagramsSection')?.classList.add('hidden');
   document.getElementById('perfCard')?.classList.add('hidden');
   document.getElementById('vulnSection')?.classList.add('hidden');
-  document.getElementById('aiSummaryBox')?.classList.add('hidden');
+  masquerSuggestionsIA();
+  fermerApercuOptimisation();
   document.getElementById('fixConfirmationSection')?.classList.add('hidden');
   document.getElementById('scanProgressPanel')?.classList.add('hidden');
   document.getElementById('scoreTransitionBox')?.classList.add('hidden');
@@ -717,9 +819,6 @@ function purgeClientSessionData() {
   }
   document.getElementById('perfDetailsList')?.classList.add('hidden');
 
-  const aiText = document.getElementById('aiSummaryText');
-  if (aiText) aiText.textContent = 'Cliquez sur « Générer » pour obtenir une analyse complémentaire.';
-
   document.querySelectorAll('#modeSegmentedControl .segmented-btn').forEach(b =>
     b.classList.toggle('active', b.dataset.mode === 'analyser'));
   document.querySelectorAll('#rigorSegmentedControl .segmented-btn').forEach(b =>
@@ -732,6 +831,7 @@ function purgeClientSessionData() {
 }
 
 function showAuthScreen(pushHistory = false) {
+  ASSISTANT_UI?.reinitialiser();
   document.getElementById('authScreen')?.classList.remove('hidden');
   document.getElementById('appScreen')?.classList.add('hidden');
   // Nettoyer l'URL de tout paramètre résiduel (ex: ?auth=success)
@@ -998,7 +1098,43 @@ function initApp() {
   handleAuthUrlParams();
   verifySession();
   initEventListeners();
+  initAssistant();
   renderHistory();
+}
+
+// Bulle + panneau de l'assistant explicatif (assistant.js, chargé par index.html).
+function initAssistant() {
+  if (ASSISTANT_UI) return;
+  const parent = document.getElementById('appScreen');
+  const api = window.VibeCheckAssistant;
+  if (!parent || typeof api?.creerAssistant !== 'function') return;
+  ASSISTANT_UI = api.creerAssistant({
+    parent,
+    lireContexte: () => {
+      const code = STATE.currentFile.code || document.getElementById('codeEditorArea')?.value || '';
+      const fichier = STATE.currentFile.name || 'source.code';
+      const plan = computeCorrectionPlan(code, fichier);
+      return {
+        findings: STATE.findings || [],
+        code,
+        fichier,
+        correctifs: (plan?.appliquees || []).map(a => `${a.ruleId}:${a.ligne}`),
+        analyser: (extrait) => {
+          if (typeof window.scanCode !== 'function') return [];
+          return window.scanCode(String(extrait ?? ''), fichier, null, { rigor: STATE.selectedRigor || 'standard' });
+        },
+        demanderIA: document.getElementById('optionIA')?.checked
+          ? async (demande) => (await appelerIA('question', demande)).reponse
+          : null
+      };
+    },
+    allerALaLigne: (ligne) => {
+      switchTab('editor');
+      highlightEditorLine(Number(ligne) || 1);
+    }
+  });
+  // Dans la barre d'onglets, la bulle ne recouvre aucun contenu
+  document.getElementById('assistantDock')?.append(...parent.querySelectorAll('.assistant-nudge, .assistant-bulle'));
 }
 
 // Protection stricte anti-cache (bfcache) : re-vérifie la session lors du retour arrière
@@ -1082,6 +1218,115 @@ function switchTab(tab) {
 }
 
 // ── Affichage des résultats après scan ────────────────────────────────────────
+// ── Messages, navigation et boutons des trois opérations ─────────────────────
+const OPERATIONS = {
+  analyse: { nom: 'Analyse', zone: 'analyseStatusMessage', section: 'analyseSection', trace: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14ZM16 16l4.5 4.5' },
+  remediation: { nom: 'Remédiation', zone: 'fixStatusMessage', section: 'fixConfirmationSection', trace: 'M12 3l8 4v6c0 5-3.5 7.5-8 8-4.5-.5-8-3-8-8V7zM9 12l2 2 4-4' },
+  optimisation: { nom: 'Optimisation', zone: 'perfStatusMessage', section: 'perfCard', trace: 'M13 2 4 14h7l-1 8 9-12h-7z' }
+};
+let _scan = { operation: 'analyse', bouton: 'btnStartMission' }; // opération qui a lancé l'analyse en cours
+let _optimisationEnCours = false;
+let _correctifIAEnCours = false;
+let _cibleTimer = null;
+
+const pluriel = (n, mot) => `${n} ${mot}${n > 1 ? 's' : ''}`;
+const operationEnCours = () => STATE.isScanning || _optimisationEnCours || _correctifIAEnCours;
+
+/** Seul point d'affichage des messages d'opération. etat : encours, reussi, echec ou rien. */
+function afficherMessage(operation, etat, texte) {
+  const op = OPERATIONS[operation];
+  const zone = document.getElementById(op.zone);
+  if (!zone) return;
+  zone.textContent = '';
+  if (!texte) {
+    zone.className = 'op-message hidden';
+    return;
+  }
+  zone.className = `op-message op-${operation} is-${etat}`;
+  const icone = svgEl('svg', { viewBox: '0 0 24 24', class: 'op-icone', 'aria-hidden': 'true' });
+  icone.appendChild(svgEl('path', { d: op.trace }));
+  const titre = document.createElement('strong');
+  titre.textContent = `${op.nom} · ${STATE.currentFile.name || 'Code direct'}`;
+  const corps = document.createElement('span');
+  corps.textContent = texte;
+  zone.append(icone, titre, corps);
+  document.getElementById(op.section)?.classList.remove('hidden');
+}
+
+function effacerMessages() {
+  Object.keys(OPERATIONS).forEach(op => afficherMessage(op, '', ''));
+}
+
+function mettreEnEvidence(cible) {
+  if (!cible) return;
+  const reduit = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  cible.scrollIntoView({ behavior: reduit ? 'auto' : 'smooth', block: 'start' });
+  clearTimeout(_cibleTimer);
+  document.querySelectorAll('.op-cible').forEach(el => el.classList.remove('op-cible'));
+  cible.classList.add('op-cible');
+  _cibleTimer = setTimeout(() => cible.classList.remove('op-cible'), 1000);
+}
+
+/** Ouvre l'onglet Rapport à la section de l'opération. */
+function allerA(operation) {
+  switchTab('report');
+  mettreEnEvidence(document.getElementById(OPERATIONS[operation].section));
+}
+
+function raisonAucunCorrectif() {
+  if (STATE.correctifsDisponibles == null) return 'Lancez d’abord une analyse.';
+  const ouvertes = getOpenFindings().length;
+  if (ouvertes === 0) return 'Aucune alerte à corriger.';
+  return `Aucun correctif automatique : ${pluriel(ouvertes, 'alerte')} à traiter à la main ou avec « Proposer un correctif IA ».`;
+}
+
+/** Désactive les boutons pendant une opération et montre le chargement sur celui qui l'a lancée. */
+function actualiserBoutons() {
+  const occupe = operationEnCours();
+  const actif = _optimisationEnCours ? 'btnCleanCode' : STATE.isScanning ? _scan.bouton : null;
+  const sansCorrectif = !STATE.correctifsDisponibles;
+  ['btnStartMission', 'btnRescan', 'btnConfirmFix', 'btnUndoFix', 'btnCleanCode'].forEach(id => {
+    const btn = document.getElementById(id);
+    if (!btn) return;
+    btn.disabled = occupe || (id === 'btnConfirmFix' && sansCorrectif);
+    btn.classList.toggle('is-loading', id === actif);
+    btn.setAttribute('aria-busy', id === actif ? 'true' : 'false');
+  });
+  const raison = document.getElementById('fixDisabledReason');
+  if (raison) raison.textContent = !occupe && sansCorrectif ? raisonAucunCorrectif() : '';
+}
+
+function bilanCorrections() {
+  const faites = Number(STATE.fixesApplied) || 0;
+  const restantes = Number(STATE.fixesRemaining) || 0;
+  return `${pluriel(faites, 'corrigée')}, ${pluriel(restantes, 'restante')}`;
+}
+
+/** Fin commune aux analyses serveur et locale : message dans la zone de l'opération, puis navigation. */
+function terminerOperation(ouvertes, quality) {
+  const { operation, silencieux, fin } = _scan;
+  const disponibles = refreshRemediationPanel(STATE.currentFile.code, operation === 'remediation' || STATE.fixesApplied > 0);
+  actualiserBoutons();
+  if (silencieux) return;
+  if (fin) afficherMessage(operation, ...fin());
+  else if (operation === 'optimisation') {
+    optimiserFichierAvecIA();
+    return;
+  } else if (operation === 'remediation') {
+    if (disponibles > 0) afficherMessage(operation, 'reussi', `${pluriel(disponibles, 'correctif')} à relire dans l’aperçu, puis « Tout corriger ».`);
+    else afficherMessage(operation, 'rien', raisonAucunCorrectif());
+  } else if (ouvertes === 0) afficherMessage(operation, 'rien', 'Aucune alerte ouverte.');
+  else afficherMessage(operation, 'reussi', `${pluriel(ouvertes, 'alerte')} ${ouvertes > 1 ? 'ouvertes' : 'ouverte'}. ${quality.threshold?.message || ''}`);
+  allerA(operation);
+}
+
+function signalerArret() {
+  if (_scan.silencieux) return;
+  afficherMessage(_scan.operation, 'echec', _scan.fin
+    ? 'Code modifié, mais nouvelle analyse annulée. Relancez l’analyse pour le vérifier.'
+    : 'Opération annulée.');
+}
+
 function showResults() {
   // Basculer vers l'onglet Rapport
   switchTab('report');
@@ -1159,7 +1404,7 @@ function initEventListeners() {
     if (text && text.trim().length > 0) {
       const detectedName = text.includes('import ') && (text.includes('def ') || text.includes('class ')) ? 'snippet.py' : 'snippet.js';
       addFileToProject(detectedName, text);
-      showToast(`Code collé sous le nom ${detectedName}.`, 'success');
+      showToast(`Code collé sous le nom ${detectedName}. Prêt pour l'analyse.`, 'success');
     }
   });
 
@@ -1175,7 +1420,10 @@ function initEventListeners() {
 
   // Éditeur
   const codeArea = document.getElementById('codeEditorArea');
-  codeArea?.addEventListener('input', updateEditorGutter);
+  codeArea?.addEventListener('input', () => {
+    updateEditorGutter();
+    window.VibeCheckFichier?.enregistrerContenu(STATE.projectFiles, STATE.currentFile.name, codeArea.value);
+  });
   codeArea?.addEventListener('scroll', () => {
     const gutter = document.getElementById('editorGutter');
     if (gutter && codeArea) gutter.scrollTop = codeArea.scrollTop;
@@ -1183,9 +1431,9 @@ function initEventListeners() {
 
   // Re-scanner
   document.getElementById('btnRescan')?.addEventListener('click', () => {
+    if (operationEnCours()) return;
     if (codeArea) STATE.currentFile.code = codeArea.value;
-    runFullAudit();
-    switchTab('report');
+    runFullAudit('analyse', { bouton: 'btnRescan' });
   });
 
   // Remédiation : aperçu des diffs, Tout corriger, Annuler
@@ -1196,14 +1444,17 @@ function initEventListeners() {
     document.getElementById('fixConfirmationSection')?.classList.add('hidden');
     document.getElementById('btnUndoFix')?.classList.add('hidden');
     STATE.undoFix = null;
-    showToast('Plan de remédiation fermé. Le code actuel est conservé.', 'info');
+    afficherMessage('remediation', '', '');
   });
 
   // Optimisation performance & exports
-  document.getElementById('btnCleanCode')?.addEventListener('click', cleanPerformanceIssues);
+  document.getElementById('btnCleanCode')?.addEventListener('click', optimiserFichierAvecIA);
   document.getElementById('btnDownload')?.addEventListener('click', downloadCurrentFile);
+  document.getElementById('btnEmptyStateStart')?.addEventListener('click', () => {
+    document.getElementById('inputLocalFile')?.click();
+  });
+  updatePrimaryActionHighlight(0);
   document.getElementById('btnDownloadReport')?.addEventListener('click', downloadReport);
-  document.getElementById('btnAskAi')?.addEventListener('click', triggerGeminiAnalysis);
   document.getElementById('btnClearHistory')?.addEventListener('click', () => {
     localStorage.removeItem(HISTORY_KEY);
     renderHistory();
@@ -1227,7 +1478,11 @@ function initEventListeners() {
 
   // Jauges cliquables = filtres de gravité
   document.querySelectorAll('.gauge-button').forEach(btn => {
-    btn.addEventListener('click', () => toggleSeverityFilter(btn.dataset.severity));
+    btn.addEventListener('click', () => {
+      document.getElementById('tabFindingsOpen')?.click(); // le compteur porte sur les alertes ouvertes
+      toggleSeverityFilter(btn.dataset.severity);
+      if (FILTER_STATE.severity) mettreEnEvidence(document.getElementById('vulnSection'));
+    });
   });
 
   // Recherche, tri et masquage des faux positifs
@@ -1289,7 +1544,8 @@ function loadCodeIntoApp(code, fileName) {
   updateEditorGutter();
   const fileBadge = document.getElementById('missionCurrentFileBadge');
   if (fileBadge) fileBadge.textContent = fileName || 'Code direct';
-  startServerScan();
+  // Charger un fichier ne lance pas l'analyse : elle démarre au clic sur le bouton de lancement.
+  preparePendingScan(fileName);
 }
 
 function handleDroppedFile(file) {
@@ -1301,6 +1557,10 @@ function handleDroppedFile(file) {
   }
   const reader = new FileReader();
   reader.onload = (ev) => {
+    if (/<title>Rapport VibeCheck/i.test(String(ev.target.result).slice(0, 2000))) {
+      showToast(`${file.name} est un rapport exporté par VibeCheck, pas du code source. Importez le fichier d’origine.`, 'warning');
+      return;
+    }
     addFileToProject(file.name, ev.target.result);
     showToast(`Fichier ${file.name} importé et prêt pour l'analyse.`, 'success');
   };
@@ -1310,12 +1570,24 @@ function handleDroppedFile(file) {
   reader.readAsText(file);
 }
 
+/** Seul point d'écriture du code modifié : éditeur, fichier courant et explorateur. */
+function definirCodeCourant(code) {
+  const area = document.getElementById('codeEditorArea');
+  if (area) area.value = code;
+  STATE.currentFile.code = code;
+  window.VibeCheckFichier?.enregistrerContenu(STATE.projectFiles, STATE.currentFile.name, code);
+  updateEditorGutter();
+}
+
 function addFileToProject(fileName, code) {
   const existing = STATE.projectFiles.find(f => f.name === fileName);
   if (!existing) STATE.projectFiles.push({ name: fileName, path: fileName, language: detectLanguage(fileName), code });
-  else existing.code = code;
-  renderFileTree();
+  else {
+    existing.code = code;
+    delete existing.original;
+  }
   loadCodeIntoApp(code, fileName);
+  renderFileTree();
 }
 
 function renderFileTree() {
@@ -1377,7 +1649,7 @@ function renderFileTree() {
     left.appendChild(nameSpan);
     el.appendChild(left);
 
-    // Au clic sur un fichier : charge son code et lance automatiquement le scan existant
+    // Au clic sur un fichier : charge son code, sans lancer l'analyse (déclenchée par le bouton dédié)
     el.addEventListener('click', async () => {
       if (file.code) {
         loadCodeIntoApp(file.code, file.name);
@@ -1439,6 +1711,7 @@ function clearGutterHighlights() {
 function stopScanVisuals() {
   document.getElementById('editorScannerBeam')?.classList.add('hidden');
   STATE.isScanning = false;
+  actualiserBoutons();
 }
 
 // ── Contrôles de Mode et Sélecteur de Rigueur (Contrôles segmentés) ───────────
@@ -1477,9 +1750,10 @@ function initMissionAndRigorControls() {
   }
 
   document.getElementById('btnStartMission')?.addEventListener('click', () => {
+    if (operationEnCours()) return;
     const area = document.getElementById('codeEditorArea');
     if (area && area.value) STATE.currentFile.code = area.value;
-    startServerScan();
+    startServerScan({ durcir: 'remediation', optimiser: 'optimisation' }[STATE.selectedMission] || 'analyse');
   });
 
   document.getElementById('btnCancelScan')?.addEventListener('click', cancelActiveScan);
@@ -1494,13 +1768,20 @@ function renderLiveSeverityCounts() {
   });
 }
 
-function setScanProgress(percent, stepName) {
+function setScanProgress(percent, stepName, instant = false) {
   const safePercent = Math.max(0, Math.min(100, Number(percent) || 0));
   const bar = document.getElementById('scanProgressBarFill');
   const percentText = document.getElementById('scanPercentText');
   const track = document.getElementById('scanProgressTrack');
   const step = document.getElementById('scanStepName');
-  if (bar) bar.style.width = `${safePercent}%`;
+  if (bar && instant) {
+    bar.style.transition = 'none';
+    bar.style.width = `${safePercent}%`;
+    void bar.offsetWidth;
+    bar.style.transition = '';
+  } else if (bar) {
+    bar.style.width = `${safePercent}%`;
+  }
   if (percentText) percentText.textContent = `${safePercent}%`;
   if (track) track.setAttribute('aria-valuenow', String(safePercent));
   if (step && stepName) step.textContent = stepName;
@@ -1557,7 +1838,7 @@ function renderScanSummary() {
   const lines = Number(stats.linesAnalyzed) || 0;
   const files = Number(stats.filesScanned) || 1;
   const parts = [
-    `Analyse terminée en ${formatScanDuration(stats.durationMs)}`,
+    `Durée ${formatScanDuration(stats.durationMs)}`,
     `${rules} règle${rules > 1 ? 's' : ''} appliquée${rules > 1 ? 's' : ''}`,
     `${lines} ligne${lines > 1 ? 's' : ''} analysée${lines > 1 ? 's' : ''}`
   ];
@@ -1567,6 +1848,7 @@ function renderScanSummary() {
 }
 
 function resetScanProgressPanel() {
+  masquerSuggestionsIA();
   if (_progressHideTimer) clearTimeout(_progressHideTimer);
   _progressHideTimer = null;
   document.getElementById('scanSummaryPanel')?.classList.add('hidden');
@@ -1587,7 +1869,61 @@ function resetScanProgressPanel() {
   if (findingsBadge) findingsBadge.textContent = '0 alerte détectée';
   LIVE_SEVERITY_COUNTS = { 'CRITIQUE': 0, 'ÉLEVÉ': 0, 'MOYEN': 0, 'FAIBLE': 0 };
   renderLiveSeverityCounts();
-  setScanProgress(0, 'Initialisation du scan...');
+  setScanProgress(0, 'Initialisation du scan...', true);
+}
+
+// Prépare l'arrivée d'un nouveau fichier : interrompt un scan éventuel et
+// remet le rapport en attente. L'analyse ne démarre qu'au clic sur le bouton de lancement.
+function preparePendingScan(fileName) {
+  masquerSuggestionsIA();
+  fermerApercuOptimisation();
+  effacerMessages();
+  STATE.correctifsDisponibles = null;
+  actualiserBoutons();
+  ASSISTANT_UI?.reinitialiser();
+  if (CURRENT_SSE_SOURCE) {
+    CURRENT_SSE_SOURCE.close();
+    CURRENT_SSE_SOURCE = null;
+  }
+  CURRENT_ACTIVE_SCAN_ID = null;
+  if (LOCAL_SCAN_TOKEN) LOCAL_SCAN_TOKEN.cancelled = true;
+  LOCAL_SCAN_TOKEN = null;
+  stopScanVisuals();
+
+  if (_progressHideTimer) {
+    clearTimeout(_progressHideTimer);
+    _progressHideTimer = null;
+  }
+  const progressPanel = document.getElementById('scanProgressPanel');
+  if (progressPanel) {
+    progressPanel.classList.add('hidden');
+    progressPanel.classList.remove('is-finishing');
+  }
+  document.getElementById('scanSummaryPanel')?.classList.add('hidden');
+  document.getElementById('qualityBanner')?.classList.add('hidden');
+  document.getElementById('severityChart')?.classList.add('hidden');
+  document.getElementById('diagramsSection')?.classList.add('hidden');
+  document.getElementById('perfCard')?.classList.add('hidden');
+  document.getElementById('vulnSection')?.classList.add('hidden');
+  document.getElementById('fixConfirmationSection')?.classList.add('hidden');
+  document.getElementById('scoreTransitionBox')?.classList.add('hidden');
+  document.getElementById('btnUndoFix')?.classList.add('hidden');
+  document.getElementById('fixManualMessage')?.classList.add('hidden');
+  STATE.keepFixPanel = false;
+  STATE.undoFix = null;
+  STATE.fixesApplied = 0;
+  STATE.fixesRemaining = 0;
+  resetScoreDisplay();
+  clearGutterHighlights();
+
+  const empty = document.getElementById('emptyState');
+  const emptyText = document.getElementById('emptyStateText');
+  if (emptyText) {
+    const actionLabel = document.getElementById('btnStartMissionText')?.textContent || "Lancer l'analyse";
+    emptyText.textContent = `Fichier « ${fileName || 'Code direct'} » chargé et prêt. Cliquez sur « ${actionLabel} ».`;
+  }
+  if (empty) empty.classList.remove('hidden');
+  updatePrimaryActionHighlight(0);
 }
 
 function finishScanProgressPanel(status = 'success', delay = 1000) {
@@ -1621,11 +1957,10 @@ function finishScanProgressPanel(status = 'success', delay = 1000) {
   }, reduced ? (status === 'success' ? 1000 : 0) : holdDelay);
 }
 
-async function cancelActiveScan() {
+async function cancelActiveScan({ silencieux = false } = {}) {
   if (!CURRENT_ACTIVE_SCAN_ID) {
     if (LOCAL_SCAN_TOKEN) {
       LOCAL_SCAN_TOKEN.cancelled = true;
-      showToast('Annulation du scan local demandée.', 'info');
     }
     return;
   }
@@ -1645,26 +1980,105 @@ async function cancelActiveScan() {
     CURRENT_ACTIVE_SCAN_ID = null;
     stopScanVisuals();
     finishScanProgressPanel('cancelled', 500);
-    showToast('Scan interrompu côté serveur.', 'info');
+    if (!silencieux) signalerArret();
   }
 }
 
-async function startServerScan() {
+async function appelerIA(action, corps) {
+  const res = await fetch(`${BACKEND}/api/ia/${action}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify(corps)
+  });
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 404) throw new Error('le serveur exécute une ancienne version, redémarrez-le avec npm start.');
+  if (!res.ok) throw new Error(data.error || `Erreur ${res.status}.`);
+  return data;
+}
+
+// ── Complément IA facultatif : suggestions à vérifier, jamais comptées dans le score ──
+let _iaRequete = 0;
+
+function masquerSuggestionsIA() {
+  _iaRequete++; // une réponse encore en route sera ignorée
+  document.getElementById('iaSection')?.classList.add('hidden');
+}
+
+async function completerRapportAvecIA(findings, code, filename) {
+  masquerSuggestionsIA();
+  if (!document.getElementById('optionIA')?.checked) return;
+  const requete = _iaRequete;
+  const section = document.getElementById('iaSection');
+  const statut = document.getElementById('iaStatut');
+  const liste = document.getElementById('iaListe');
+  if (!section || !statut || !liste) return;
+  liste.textContent = '';
+  statut.textContent = 'Recherche en cours…';
+  section.classList.remove('hidden');
+
+  try {
+    const { suggestions } = await appelerIA('completer', {
+      code,
+      filename,
+      findings: findings.map(f => ({ ruleId: f.ruleId, line: f.line }))
+    });
+    if (requete !== _iaRequete) return;
+
+    statut.textContent = suggestions.length ? 'Hors score' : 'Aucune faille supplémentaire proposée';
+    suggestions.forEach(s => {
+      const item = document.createElement('li');
+      item.className = 'ia-suggestion';
+      const ajouter = (classe, contenu, balise = 'div') => {
+        if (!contenu) return;
+        const el = document.createElement(balise);
+        el.className = classe;
+        el.textContent = contenu;
+        item.appendChild(el);
+      };
+      ajouter('ia-badge', 'Suggestion IA, à vérifier', 'span');
+      ajouter('ia-titre', s.titre);
+      ajouter('ia-meta', [`Ligne ${s.ligne}`, s.gravite, s.cwe].filter(Boolean).join(' · '));
+      ajouter('ia-texte', s.explication);
+      ajouter('ia-texte', s.correctif && `Correctif proposé : ${s.correctif}`);
+      const actions = document.createElement('div');
+      actions.className = 'flex justify-end gap-2 pt-1';
+      item.appendChild(actions);
+      ajouterCorrectifIA({ ruleId: s.cwe || 'suggestion-ia', title: s.titre, line: s.ligne }, actions, item, { suggestion: true });
+      liste.appendChild(item);
+    });
+  } catch (err) {
+    if (requete !== _iaRequete) return;
+    console.warn('[Complément IA]', err.message);
+    statut.textContent = 'Complément IA indisponible : le rapport reste inchangé.';
+  }
+}
+
+/** options : { bouton, texte, fin: () => [etat, texte], silencieux } */
+async function startServerScan(operation = 'analyse', options = {}) {
+  if (!options.silencieux) effacerMessages();
+  if (_propositionEnAttente) fermerApercuOptimisation();
   const codeArea = document.getElementById('codeEditorArea');
   if (codeArea && codeArea.value) {
     STATE.currentFile.code = codeArea.value;
   }
   const code = STATE.currentFile.code || '';
   if (!code.trim()) {
-    showToast('Veuillez d\'abord importer un fichier ou saisir du code dans l\'éditeur.', 'error');
+    afficherMessage(operation, 'echec', 'Importez d’abord un fichier ou saisissez du code dans l’éditeur.');
+    return;
+  }
+  if (new TextEncoder().encode(code).length > 1 * 1024 * 1024) {
+    afficherMessage(operation, 'echec', 'Le code dépasse le plafond d’analyse (1 Mo).');
     return;
   }
 
   if (CURRENT_ACTIVE_SCAN_ID) {
-    await cancelActiveScan();
+    await cancelActiveScan({ silencieux: true });
   }
 
+  _scan = { operation, bouton: 'btnStartMission', ...options };
   STATE.isScanning = true;
+  actualiserBoutons();
 
   const fileBadge = document.getElementById('missionCurrentFileBadge');
   if (fileBadge) {
@@ -1685,6 +2099,10 @@ async function startServerScan() {
   if (!keepFixPanel) {
     document.getElementById('fixConfirmationSection')?.classList.add('hidden');
   }
+  if (!options.silencieux) {
+    afficherMessage(operation, 'encours', options.texte || 'Analyse du code en cours…');
+    allerA(operation);
+  }
 
   try {
     const startRes = await fetch(`${BACKEND}/api/scan/start`, {
@@ -1701,6 +2119,12 @@ async function startServerScan() {
     });
 
     const startData = await startRes.json();
+    if (startRes.status === 413) {
+      stopScanVisuals();
+      finishScanProgressPanel('error', 1200);
+      afficherMessage(operation, 'echec', startData.error || 'Le code dépasse le plafond d’analyse (1 Mo).');
+      return;
+    }
     if (!startRes.ok || !startData.scanId) {
       throw new Error(startData.error || `Erreur de démarrage (${startRes.status})`);
     }
@@ -1754,8 +2178,7 @@ async function startServerScan() {
           filesScanned: data.filesScanned ?? 1
         };
 
-        const hadPrevious = STATE.hasPreviousScan;
-        const oldScore = STATE.lastSecScore ?? 100;
+        const precedente = STATE.derniereAnalyse;
         const quality = applyScanFindings(
           data.findings || [],
           STATE.currentFile.code || '',
@@ -1768,27 +2191,10 @@ async function startServerScan() {
         setLiveSeverityCounts(openFindings);
 
         showResults();
-        renderReportView(newScore, data.perfResult?.perfScore ?? 100, hadPrevious ? oldScore : undefined);
+        renderReportView(newScore, STATE.perfResult.perfScore, comparerAvec(precedente, newScore));
+        terminerOperation(openCount, quality);
+        completerRapportAvecIA(data.findings || [], code, STATE.currentFile.name || 'source.code');
         finishScanProgressPanel('success', 1000);
-        showToast(quality.threshold.message, quality.threshold.thresholdMet ? 'success' : 'error');
-
-        if (data.mission === 'optimiser') {
-          document.getElementById('perfCard')?.scrollIntoView({ block: 'start' });
-          showToast(`Optimisation terminée : score qualité ${data.perfResult?.perfScore ?? 100}/100.`, 'success');
-        } else if (data.mission === 'durcir') {
-          const avail = refreshRemediationPanel(STATE.currentFile.code, true);
-          if (STATE.undoFix) {
-            showToast(`Ré-analyse terminée : ${openCount} alerte${openCount > 1 ? 's' : ''} ouverte${openCount > 1 ? 's' : ''} restante${openCount > 1 ? 's' : ''}.`, 'success');
-          } else if (avail > 0) {
-            showToast(`Remédiation : ${avail} correctif${avail > 1 ? 's' : ''} disponible${avail > 1 ? 's' : ''}.`, 'info');
-          } else {
-            showToast(`Remédiation : ${openCount} alerte${openCount > 1 ? 's' : ''} sans correction automatique à traiter manuellement.`, 'info');
-          }
-        } else {
-          if (STATE.undoFix) refreshRemediationPanel(STATE.currentFile.code, true);
-          showToast(`Analyse terminée : ${openCount} alerte${openCount > 1 ? 's' : ''} détectée${openCount > 1 ? 's' : ''}.`, 'success');
-        }
-
         saveToHistory({
           filename: STATE.currentFile.name || 'code_source',
           code: STATE.currentFile.code,
@@ -1817,9 +2223,7 @@ async function startServerScan() {
       STATE.keepFixPanel = false;
       stopScanVisuals();
       finishScanProgressPanel('cancelled', 500);
-      setActionButtonState(document.getElementById('btnConfirmFix'), 'idle', 'Tout corriger');
-      setFixStatus('Corrections appliquées, mais ré-analyse annulée. Cliquez sur « Lancer l\'analyse » pour vérifier le code.', 'info');
-      showToast('Scan annulé.', 'info');
+      signalerArret();
     });
 
     evtSource.addEventListener('error', (err) => {
@@ -1839,7 +2243,7 @@ async function startServerScan() {
       if (progressPanel) progressPanel.classList.remove('hidden');
       finishScanProgressPanel('error', 1200);
 
-      showToast('Erreur de connexion au serveur. Nouvelle tentative en local.', 'error');
+      if (!_scan.silencieux) afficherMessage(_scan.operation, 'encours', 'Serveur injoignable, analyse locale en cours…');
 
       // Fallback automatique vers le scan local
       runFullAuditLocal();
@@ -1848,6 +2252,7 @@ async function startServerScan() {
   } catch (err) {
     stopScanVisuals();
     console.warn('[Fallback Local Scan]', err.message);
+    if (!_scan.silencieux) afficherMessage(_scan.operation, 'encours', 'Serveur indisponible, analyse locale en cours…');
     runFullAuditLocal();
   }
 }
@@ -1859,12 +2264,16 @@ async function runFullAuditLocal() {
   const token = { cancelled: false };
   LOCAL_SCAN_TOKEN = token;
   STATE.isScanning = true;
+  actualiserBoutons();
   resetScanProgressPanel();
   let findings = [];
 
   try {
     const asyncScan = typeof window !== 'undefined' ? window.scanCodeAsync : null;
     if (typeof asyncScan === 'function') {
+      const localRigor = STATE.selectedRigor || 'standard';
+      const localSteps = Math.max(1, countRulesForRigor(localRigor) + (localRigor === 'approfondi' ? 1 : 0));
+      const localDelayMs = Math.max(0, Math.min(200, Math.floor(3600 / localSteps)));
       const result = await asyncScan(code, filename, (progress) => {
         if (token.cancelled) return;
         const total = Math.max(1, progress.totalSteps || 1);
@@ -1874,11 +2283,13 @@ async function runFullAuditLocal() {
         if (localFileEl) localFileEl.textContent = progress.filename || filename;
         addLiveFindings(progress.newFindings);
         (progress.newFindings || []).forEach(f => { if (f.line) highlightGutterLine(f.line); });
-      }, { rigor: STATE.selectedRigor || 'standard', shouldStop: () => token.cancelled });
+      }, { rigor: localRigor, shouldStop: () => token.cancelled, stepDelayMs: localDelayMs });
 
       if (result.cancelled || token.cancelled) {
+        // Fichier changé entre-temps : rien à annoncer pour le nouveau
+        if (LOCAL_SCAN_TOKEN !== token) return;
         finishScanProgressPanel('cancelled', 500);
-        showToast('Scan annulé.', 'info');
+        signalerArret();
         return;
       }
       findings = result.findings || [];
@@ -1888,38 +2299,24 @@ async function runFullAuditLocal() {
     }
   } catch (err) {
     console.warn('[Local Scan Error]', err.message);
+    if (!_scan.silencieux) afficherMessage(_scan.operation, 'echec', `Analyse impossible : ${err.message}`);
     finishScanProgressPanel('error', 1200);
     return;
   } finally {
-    LOCAL_SCAN_TOKEN = null;
-    STATE.isScanning = false;
+    if (LOCAL_SCAN_TOKEN === token) {
+      LOCAL_SCAN_TOKEN = null;
+      STATE.isScanning = false;
+      actualiserBoutons();
+    }
   }
 
   setScanProgress(100, 'Terminé');
 
   const lines = code.split('\n');
-  const perfIssues = [];
-  let deductions = 0;
-  let dupes = 0;
-  for (let i = 1; i < lines.length; i++) {
-    if (lines[i].trim().length > 3 && lines[i].trim() === lines[i - 1].trim()) dupes++;
-  }
-  if (dupes > 0) {
-    perfIssues.push({ title: `${dupes} ligne(s) dupliquée(s)`, desc: 'Répétitions consécutives inutiles.' });
-    deductions += dupes * 5;
-  }
+  // Même calcul que le serveur : le score ne dépend pas de l'endroit où l'analyse tourne
+  STATE.perfResult = window.VibeCheckOptimisation?.analyserOptimisation(code, filename) || { perfScore: 100, issues: [] };
 
-  let blankRun = 0, excessBlanks = 0;
-  lines.forEach(l => { blankRun = l.trim() === '' ? blankRun + 1 : 0; if (blankRun >= 3) excessBlanks++; });
-  if (excessBlanks > 0) {
-    perfIssues.push({ title: `${excessBlanks} bloc(s) de lignes vides excessifs`, desc: 'Non conforme PEP8 / Clean Code.' });
-    deductions += excessBlanks * 3;
-  }
-
-  STATE.perfResult = { perfScore: Math.max(0, 100 - deductions), issues: perfIssues };
-
-  const hadPrevious = STATE.hasPreviousScan;
-  const oldScore = STATE.lastSecScore ?? 100;
+  const precedente = STATE.derniereAnalyse;
   const quality = applyScanFindings(findings, code, filename);
   const openFindings = getOpenFindings();
   const openCount = openFindings.length;
@@ -1934,33 +2331,19 @@ async function runFullAuditLocal() {
   };
 
   showResults();
-  renderReportView(secScore, STATE.perfResult.perfScore, hadPrevious ? oldScore : undefined);
+  renderReportView(secScore, STATE.perfResult.perfScore, comparerAvec(precedente, secScore));
+  terminerOperation(openCount, quality);
+  completerRapportAvecIA(findings, code, filename);
   finishScanProgressPanel('success', 1000);
-
-  const mission = STATE.selectedMission || 'analyser';
-  if (mission === 'optimiser') {
-    showToast(`Optimisation terminée : score qualité ${STATE.perfResult.perfScore}/100.`, 'success');
-  } else if (mission === 'durcir') {
-    const avail = refreshRemediationPanel(code, true);
-    if (STATE.undoFix) {
-      showToast(`Ré-analyse terminée : ${openCount} alerte${openCount > 1 ? 's' : ''} ouverte${openCount > 1 ? 's' : ''} restante${openCount > 1 ? 's' : ''}.`, 'success');
-    } else if (avail > 0) {
-      showToast(`Remédiation : ${avail} correctif${avail > 1 ? 's' : ''} disponible${avail > 1 ? 's' : ''}.`, 'info');
-    } else {
-      showToast(`Remédiation : ${openCount} alerte${openCount > 1 ? 's' : ''} sans correction automatique à traiter manuellement.`, 'info');
-    }
-  } else if (STATE.undoFix) {
-    refreshRemediationPanel(code, true);
-    showToast(`Analyse terminée : ${openCount} alerte${openCount > 1 ? 's' : ''} restante${openCount > 1 ? 's' : ''}.`, 'success');
-  }
 }
 
-function runFullAudit() {
-  startServerScan();
+function runFullAudit(operation, options) {
+  startServerScan(operation, options);
 }
 
 // ── Rendu du rapport d'audit ──────────────────────────────────────────────────
-function renderReportView(secScore, perfScore, oldScore) {
+function renderReportView(secScore, perfScore, comparaison) {
+  const oldScore = comparaison?.securiteAvant;
   const sc = el => document.getElementById(el);
   const quality = recomputeQualityState();
   secScore = quality.score;
@@ -1970,7 +2353,6 @@ function renderReportView(secScore, perfScore, oldScore) {
   document.getElementById('diagramsSection')?.classList.remove('hidden');
   document.getElementById('perfCard')?.classList.remove('hidden');
   document.getElementById('vulnSection')?.classList.remove('hidden');
-  document.getElementById('aiSummaryBox')?.classList.remove('hidden');
 
   // Scores sidebar (statique, sans animation)
   const scoreOwasp = sc('scoreOwasp');
@@ -1990,11 +2372,7 @@ function renderReportView(secScore, perfScore, oldScore) {
   const transitionText = sc('scoreTransitionText');
   if (transitionBox && transitionText) {
     transitionBox.classList.remove('hidden');
-    if (oldScore !== undefined && oldScore !== null && oldScore !== secScore) {
-      transitionText.textContent = `Score : ${oldScore} -> ${secScore}`;
-    } else {
-      transitionText.textContent = `Score : ${secScore} / 100`;
-    }
+    transitionText.textContent = comparaison?.texte || `Sécurité : ${secScore}/100 · Performance : ${perfScore}/100`;
   }
 
   const risk = sc('badgeGlobalRisk');
@@ -2033,18 +2411,31 @@ function renderReportView(secScore, perfScore, oldScore) {
     animateCount(sc(COUNT_IDS[sev]), cnt);
   });
 
-  // Score de sécurité + delta par rapport à l'analyse précédente
-  animateCount(sc('securityScoreValue'), secScore);
+  // Score de sécurité (0 -> valeur en 0,8 s) + anneau coloré + delta
+  animateCount(sc('securityScoreValue'), secScore, 800, true);
+  const scoreRing = sc('securityScoreRing');
+  if (scoreRing) {
+    const ringCirc = 213.6;
+    const clamped = Math.max(0, Math.min(100, Number(secScore) || 0));
+    const offset = ringCirc * (1 - clamped / 100);
+    const tier = clamped < 50 ? 'is-low' : clamped < 80 ? 'is-mid' : 'is-high';
+    scoreRing.setAttribute('stroke-dasharray', String(ringCirc));
+    scoreRing.className.baseVal = `score-ring-fill ${tier}`;
+    requestAnimationFrame(() => scoreRing.setAttribute('stroke-dashoffset', String(offset)));
+  }
   const deltaBox = sc('scoreDelta');
   if (deltaBox) {
     if (oldScore !== undefined && oldScore !== null) {
       const diff = secScore - oldScore;
-      deltaBox.classList.remove('hidden');
+      deltaBox.classList.remove('hidden', 'is-gain-flash');
       deltaBox.className = `score-delta ${diff > 0 ? 'score-up' : diff < 0 ? 'score-down' : 'score-flat'}`;
-      const arrow = diff > 0 ? '▲' : diff < 0 ? '▼' : '=';
       deltaBox.textContent = diff === 0
-        ? '= stable vs analyse précédente'
-        : `${arrow} ${Math.abs(diff)} pt${Math.abs(diff) > 1 ? 's' : ''} vs analyse précédente`;
+        ? (comparaison.modifie ? '= stable vs analyse précédente' : 'Aucune modification')
+        : `${oldScore} → ${secScore} (${diff > 0 ? '+' : ''}${diff} pt${Math.abs(diff) > 1 ? 's' : ''})`;
+      if (diff > 0) {
+        void deltaBox.offsetWidth;
+        deltaBox.classList.add('is-gain-flash');
+      }
     } else {
       deltaBox.classList.add('hidden');
       deltaBox.textContent = '';
@@ -2064,6 +2455,7 @@ function renderReportView(secScore, perfScore, oldScore) {
   renderQualityBanner();
   renderFindings();
   renderDiagrams();
+  ASSISTANT_UI?.mettreAJourAlertes(STATE.findings);
 
   // Diagnostics Performance
   const perfC = sc('perfDetailsList');
@@ -2094,18 +2486,17 @@ function renderReportView(secScore, perfScore, oldScore) {
 
 // ── Helpers d'affichage : compteurs animés, filtres et liste interactive ──────
 
-function animateCount(el, target) {
+function animateCount(el, target, duration = 420, fromZero = false) {
   if (!el) return;
   const safeTarget = Math.max(0, Number(target) || 0);
   const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const current = Number(el.textContent);
-  if (reduced || !Number.isFinite(current) || current === safeTarget) {
+  const current = fromZero ? 0 : Number(el.textContent);
+  if (reduced || !Number.isFinite(current) || (!fromZero && current === safeTarget)) {
     el.textContent = String(safeTarget);
     return;
   }
   if (el._countRaf) cancelAnimationFrame(el._countRaf);
   const start = current;
-  const duration = 420;
   const t0 = performance.now();
   const step = (now) => {
     const p = Math.min(1, (now - t0) / duration);
@@ -2465,6 +2856,50 @@ function renderDiagrams() {
   renderScoreCurve();
 }
 
+function getAideGuidee(finding) {
+  const engine = window.VibeCheckCorrecteur;
+  if (!engine || typeof engine.aideManuelle !== 'function') return null;
+  try {
+    const aide = engine.aideManuelle(finding.ruleId, {
+      code: STATE.currentFile.code || '',
+      fichier: STATE.currentFile.name || '',
+      line: (finding.status || 'open') === 'open' ? finding.line : undefined
+    });
+    return aide && aide.aAdapter ? aide : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function copierDansPressePapiers(texte) {
+  const valeur = String(texte || '');
+  return new Promise(resolve => {
+    const secours = () => {
+      try {
+        const zone = document.createElement('textarea');
+        zone.value = valeur;
+        zone.setAttribute('readonly', '');
+        zone.style.position = 'fixed';
+        zone.style.opacity = '0';
+        document.body.appendChild(zone);
+        zone.select();
+        const ok = typeof document.execCommand === 'function' && document.execCommand('copy');
+        zone.remove();
+        resolve(Boolean(ok));
+      } catch (_) {
+        resolve(false);
+      }
+    };
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        navigator.clipboard.writeText(valeur).then(() => resolve(true), secours);
+        return;
+      }
+    } catch (_) {}
+    secours();
+  });
+}
+
 function renderFindings() {
   const container = document.getElementById('vulnListContainer');
   if (!container) return;
@@ -2498,7 +2933,7 @@ function renderFindings() {
   if (total === 0) {
     const emptyBox = document.createElement('div');
     emptyBox.className = 'p-6 text-center text-emerald-400 text-xs font-mono';
-    emptyBox.textContent = 'Aucune alerte de sécurité détectée.';
+    emptyBox.textContent = 'Aucune faille ouverte détectée.';
     container.appendChild(emptyBox);
     return;
   }
@@ -2506,7 +2941,7 @@ function renderFindings() {
   if (visible.length === 0) {
     const hasFilter = !!FILTER_STATE.severity || !!FILTER_STATE.search.trim() || FILTER_STATE.hideFalsePositives || !!FILTER_STATE.category || !!FILTER_STATE.file;
     const emptyMessages = {
-      open: 'Aucune alerte ouverte.',
+      open: 'Aucune faille ouverte détectée.',
       fixed: 'Aucune alerte corrigée.',
       false_positive: 'Aucune alerte ignorée : les faux positifs justifiés apparaîtront ici.'
     };
@@ -2553,10 +2988,17 @@ function renderFindings() {
   const ICONS = { 'CRITIQUE': '⛔', 'ÉLEVÉ': '▲', 'MOYEN': '●', 'FAIBLE': 'ℹ' };
   const BADGES = { 'CRITIQUE': 'badge-critique', 'ÉLEVÉ': 'badge-eleve', 'MOYEN': 'badge-moyen', 'FAIBLE': 'badge-faible' };
 
+  const SEV_BORDER_CLASS = {
+    'CRITIQUE': 'sev-border-critique',
+    'ÉLEVÉ': 'sev-border-eleve',
+    'MOYEN': 'sev-border-moyen',
+    'FAIBLE': 'sev-border-faible'
+  };
   visible.forEach((f, index) => {
     const detailId = `finding-detail-${index}`;
     const tr = document.createElement('tr');
-    tr.className = 'finding-row border-b border-app-border/40 hover:bg-app-bg transition cursor-pointer select-none';
+    tr.className = `finding-row ${SEV_BORDER_CLASS[f.severity] || 'sev-border-faible'} border-b border-app-border/40 hover:bg-app-bg cursor-pointer`;
+    tr.style.setProperty('--row-delay', `${Math.min(index * 40, 400)}ms`);
 
     // 1. Gravité : icône + libellé
     const tdSev = document.createElement('td');
@@ -2572,6 +3014,13 @@ function renderFindings() {
     badge.appendChild(icon);
     badge.appendChild(label);
     tdSev.appendChild(badge);
+    if ((f.status || 'open') === 'fixed') {
+      const check = document.createElement('span');
+      check.className = 'finding-fixed-check';
+      check.setAttribute('aria-label', 'Corrigée');
+      check.textContent = '✓';
+      tdSev.appendChild(check);
+    }
     tr.appendChild(tdSev);
 
     // 2. Règle / CWE
@@ -2672,12 +3121,44 @@ function renderFindings() {
     colFix.className = 'finding-code-block finding-code-fix';
     const labelFix = document.createElement('div');
     labelFix.className = 'finding-detail-label text-emerald-400';
-    labelFix.textContent = 'Correction recommandée';
-    const preFix = document.createElement('div');
-    preFix.className = 'text-emerald-300 whitespace-pre-wrap break-words';
-    preFix.textContent = f.fix;
+    const guidee = getAideGuidee(f);
+    labelFix.textContent = guidee ? 'Correction guidée ' : 'Correction recommandée';
     colFix.appendChild(labelFix);
-    colFix.appendChild(preFix);
+    if (guidee) {
+      const badge = document.createElement('span');
+      badge.className = 'finding-guided-badge';
+      badge.textContent = 'À adapter';
+      labelFix.appendChild(badge);
+      const preFix = document.createElement('pre');
+      preFix.className = 'finding-guided-example';
+      preFix.textContent = guidee.exemple || '';
+      colFix.appendChild(preFix);
+      const btnCopier = document.createElement('button');
+      btnCopier.type = 'button';
+      btnCopier.className = 'finding-editor-btn finding-copy-btn';
+      btnCopier.textContent = 'Copier l’exemple';
+      btnCopier.addEventListener('click', (e) => {
+        e.stopPropagation();
+        copierDansPressePapiers(guidee.exemple).then(ok => {
+          showToast(
+            ok ? 'Exemple copié : à adapter à votre code.' : 'Copie impossible : sélectionnez l’exemple manuellement.',
+            ok ? 'success' : 'error'
+          );
+        });
+      });
+      colFix.appendChild(btnCopier);
+      if (guidee.raison) {
+        const note = document.createElement('div');
+        note.className = 'finding-guided-note';
+        note.textContent = guidee.raison;
+        colFix.appendChild(note);
+      }
+    } else {
+      const preFix = document.createElement('div');
+      preFix.className = 'text-emerald-300 whitespace-pre-wrap break-words';
+      preFix.textContent = f.fix;
+      colFix.appendChild(preFix);
+    }
 
     grid.appendChild(colVuln);
     grid.appendChild(colFix);
@@ -2788,7 +3269,7 @@ function renderFindings() {
     tdDetail.appendChild(statusBox);
 
     const actions = document.createElement('div');
-    actions.className = 'flex justify-end pt-1';
+    actions.className = 'flex justify-end gap-2 pt-1';
     const btnEditor = document.createElement('button');
     btnEditor.type = 'button';
     btnEditor.className = 'finding-editor-btn';
@@ -2798,7 +3279,16 @@ function renderFindings() {
       highlightEditorLine(f.line);
     });
     actions.appendChild(btnEditor);
+    if (ASSISTANT_UI) {
+      const btnExplain = document.createElement('button');
+      btnExplain.type = 'button';
+      btnExplain.className = 'finding-editor-btn';
+      btnExplain.textContent = 'Expliquer avec l’assistant';
+      btnExplain.addEventListener('click', () => ASSISTANT_UI.expliquer(f));
+      actions.appendChild(btnExplain);
+    }
     tdDetail.appendChild(actions);
+    if (currentStatus === 'open') ajouterCorrectifIA(f, actions, tdDetail);
     trDetail.appendChild(tdDetail);
 
     const toggle = () => {
@@ -2809,9 +3299,12 @@ function renderFindings() {
       tr.classList.toggle('is-open', !isHidden);
     };
 
+    // Le détail s'ouvre avec ▸ ; sélectionner du texte pour le copier ne change pas d'onglet
+    tr.title = `Ouvrir l’éditeur à la ligne ${f.line}`;
     tr.addEventListener('click', (e) => {
-      if (e.target.closest('button')) return;
-      toggle();
+      if (e.target.closest('button') || window.getSelection()?.toString()) return;
+      switchTab('editor');
+      highlightEditorLine(f.line);
     });
     btnToggle.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -2830,74 +3323,12 @@ function highlightEditorLine(lineNumber) {
   const area = document.getElementById('codeEditorArea');
   if (!area) return;
   const lines = area.value.split('\n');
+  lineNumber = Math.min(Math.max(1, Number(lineNumber) || 1), lines.length);
   let pos = 0;
   for (let i = 0; i < lineNumber - 1; i++) pos += lines[i].length + 1;
   area.focus();
   area.setSelectionRange(pos, pos + (lines[lineNumber - 1]?.length ?? 0));
-  area.scrollTop = Math.max(0, (lineNumber - 4) * 20);
-}
-
-// ── Synthèse Gemini IA Structurée ─────────────────────────────────────────────
-async function triggerGeminiAnalysis() {
-  const summaryElem = document.getElementById('aiSummaryText');
-  const btn = document.getElementById('btnAskAi');
-  btn.textContent = 'Analyse...';
-  btn.disabled = true;
-  summaryElem.textContent = 'Génération de l\'audit structuré via Gemini...';
-
-  try {
-    const response = await fetch(`${BACKEND}/api/analyze`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'include',
-      body: JSON.stringify({
-        code: STATE.currentFile.code,
-        language: STATE.currentFile.language,
-        filename: STATE.currentFile.name,
-        findings: STATE.findings
-      })
-    });
-
-    const data = await response.json();
-    if (!response.ok) {
-      if (data.require_login) {
-        showToast('Session expirée. Reconnexion requise.', 'error');
-        showAuthScreen(true);
-        return;
-      }
-      throw new Error(data.error || `Erreur HTTP ${response.status}`);
-    }
-
-    let analysisText = '';
-    if (data.structured && data.structured.summary) {
-      const s = data.structured;
-      const findingsList = (s.prioritizedFindings || [])
-        .map(f => `  [#${f.rank}] ${f.severity} — ${f.title} (${f.cwe || 'CWE'})\n      Impact : ${f.impact || 'N/A'}\n      Fix    : ${f.fix || 'N/A'}`)
-        .join('\n\n');
-
-      analysisText = `RISQUE GLOBAL : ${s.globalRisk || 'N/A'} (Score : ${s.securityScore !== undefined ? s.securityScore : 'N/A'}/100)\n\n`
-        + `SYNTHÈSE :\n${s.summary}\n\n`
-        + (findingsList ? `ALERTES PRIORITAIRES :\n${findingsList}\n\n` : '')
-        + `RECOMMANDATIONS DÉFENSIVES :\n${s.defenseRecommendation || 'Appliquer les correctifs recommandés.'}`;
-    } else {
-      analysisText = data.rawAnalysis || 'Audit Gemini complété avec succès.';
-    }
-
-    summaryElem.textContent = analysisText;
-
-    const history = loadHistory();
-    const idx = history.findIndex(h => h.filename === STATE.currentFile.name);
-    if (idx !== -1) {
-      history[idx].aiSummary = analysisText;
-      localStorage.setItem(HISTORY_KEY, JSON.stringify(history));
-    }
-
-  } catch (err) {
-    summaryElem.textContent = `Erreur : ${err.message}`;
-  } finally {
-    btn.textContent = 'Générer';
-    btn.disabled = false;
-  }
+  area.scrollTop = Math.max(0, (lineNumber - 4) * (parseFloat(getComputedStyle(area).lineHeight) || 24));
 }
 
 // ── Notifications Toast ───────────────────────────────────────────────────────
@@ -2909,6 +3340,7 @@ function showToast(msg, type = 'success') {
 
   const styles = {
     success: 'border-emerald-700 text-emerald-300',
+    warning: 'border-amber-700 text-amber-300',
     error:   'border-red-700 text-red-300',
     info:    'border-app-border text-slate-300'
   };
@@ -2953,45 +3385,47 @@ const AUTO_FIX_RULES = [
     id: 'sql-python-fstring',
     label: 'Requête SQL Python paramétrée',
     ruleIds: ['owasp.a03.sqli'],
-    regex: /query\s*=\s*f["']SELECT[^\n"']*\{user_id\}["']/i,
-    replace: (m, source) => {
-      const indent = lineIndentAt(source, m.index);
-      return `${indent}query = "SELECT * FROM users WHERE id = ?"\n${indent}cursor.execute(query, (user_id,))`;
+    regex: /([A-Za-z_]\w*)\s*\.\s*execute(?:many)?\s*\(\s*f(["'])(SELECT|INSERT|UPDATE|DELETE)[^\n"']*\{[^}]+\}[^\n"']*\2\s*\)/i,
+    replace: (m) => {
+      const rawSql = m[0].match(/f(["'])([\s\S]*)\1/)[2];
+      const built = buildPythonParameterizedSqlFromTemplate(rawSql);
+      if (!built) return m[0];
+      const call = m[0].match(/^([A-Za-z_]\w*\s*\.\s*execute(?:many)?)/)[1];
+      return `${call}(${JSON.stringify(built.sql)}, (${built.params.join(', ')},))`;
     }
   },
   {
     id: 'sql-python-concat',
     label: 'Requête SQL Python paramétrée',
     ruleIds: ['owasp.a03.sqli'],
-    regex: /query\s*=\s*["']SELECT[^\n"']*WHERE\s*id\s*=\s*['"]\s*\+\s*str\(user_id\)\s*\+\s*["']\s*['"]/i,
-    replace: (m, source) => {
-      const indent = lineIndentAt(source, m.index);
-      return `${indent}query = "SELECT * FROM users WHERE id = ?"\n${indent}cursor.execute(query, (user_id,))`;
+    regex: /([A-Za-z_]\w*)\s*\.\s*execute(?:many)?\s*\(\s*(["'])(?:SELECT|INSERT|UPDATE|DELETE)[^\n]*\+\s*[^\n)]+\)/i,
+    replace: (m) => {
+      const exprStart = m[0].indexOf('(') + 1;
+      const exprEnd = m[0].lastIndexOf(')');
+      const rawExpr = m[0].slice(exprStart, exprEnd).trim();
+      const built = buildPythonParameterizedSqlFromConcat(rawExpr);
+      if (!built) return m[0];
+      const call = m[0].match(/^([A-Za-z_]\w*\s*\.\s*execute(?:many)?)/)[1];
+      return `${call}(${JSON.stringify(built.sql)}, (${built.params.join(', ')},))`;
     }
-  },
-  {
-    id: 'sql-python-logs',
-    label: 'Requête SQL Python paramétrée',
-    ruleIds: ['owasp.a03.sqli'],
-    regex: /cursor\.execute\s*\(\s*["']SELECT\s+\*\s+FROM\s+logs\s+WHERE\s+message\s*=\s*['"]\s*\+\s*user_input\s*\+\s*["']\s*['"]\s*\)/i,
-    replace: () => 'cursor.execute("SELECT * FROM logs WHERE message = ?", (user_input,))'
   },
   {
     id: 'secrets-env',
     label: 'Secret déplacé en variable d\'environnement',
     ruleIds: ['owasp.a02.secrets'],
-    regex: /(?:API_KEY|SECRET_KEY|TOKEN|PASSWORD|AWS_ACCESS_KEY_ID|DATABASE_PASSWORD)\s*=\s*["'][a-zA-Z0-9_\-.!@#$%^&*]{8,}["']/i,
+    regex: /\b([A-Za-z_]\w*(?:API_KEY|SECRET_KEY|JWT_SECRET|PRIVATE_KEY|ACCESS_KEY|DATABASE_PASSWORD|TOKEN|PASSWORD|SECRET))\s*=\s*["'][a-zA-Z0-9_\-.!@#$%^&*]{8,}["']/i,
+    needsPythonImport: 'os',
     replace: (m) => {
-      const varName = m[0].split('=')[0].trim();
-      return `${varName} = os.environ.get("${varName}")`;
+      const varName = m[1];
+      return `${varName} = os.environ.get("${varName.toUpperCase()}")`;
     }
   },
   {
     id: 'debug-python',
     label: 'Mode debug désactivé',
     ruleIds: ['owasp.a05.debug'],
-    regex: /\bDEBUG\s*=\s*True\b/,
-    replace: () => 'DEBUG = False  # Désactivé en production'
+    regex: /\b(DEBUG|debug)(\s*=\s*)True\b/,
+    replace: (m) => `${m[1]}${m[2]}False  # Désactivé en production`
   },
   {
     id: 'debug-js',
@@ -3011,15 +3445,40 @@ const AUTO_FIX_RULES = [
     id: 'rce-os-system',
     label: 'Commande système sans shell',
     ruleIds: ['owasp.a03.rce'],
-    regex: /os\.system\s*\(\s*["']ping\s+-c\s+1\s*["']\s*\+\s*host\s*\)/i,
-    replace: () => 'subprocess.run(["ping", "-c", "1", host], check=True, capture_output=True)'
+    regex: /os\.system\s*\(\s*(?:f(["'])([^\n"']+)\1|(["'])([^\n"']+)\3\s*\+\s*([A-Za-z_][\w.()]*))\s*\)/,
+    needsPythonImport: 'subprocess',
+    replace: (m) => {
+      if (m[2]) {
+        const parts = splitCmdArgsFromTemplate(m[2]);
+        return parts ? `subprocess.run([${parts.join(', ')}], check=True, capture_output=True)` : m[0];
+      }
+      const literalTokens = m[4].trim().split(/\s+/).filter(Boolean).map(t => JSON.stringify(t));
+      return `subprocess.run([${literalTokens.join(', ')}, ${m[5].trim()}], check=True, capture_output=True)`;
+    }
   },
   {
     id: 'rce-subprocess-shell',
     label: 'Commande système sans shell',
     ruleIds: ['owasp.a03.rce'],
-    regex: /subprocess\.run\s*\(\s*["']cat\s*["']\s*\+\s*filepath\s*,\s*shell\s*=\s*True\s*\)/i,
-    replace: () => 'subprocess.run(["cat", filepath], check=True, capture_output=True)'
+    regex: /subprocess\.(run|call|Popen|check_call|check_output)\s*\(\s*(["'])([^\n"']+)\2\s*\+\s*([A-Za-z_][\w.()]*)\s*,\s*shell\s*=\s*True\s*\)/,
+    needsPythonImport: 'subprocess',
+    replace: (m) => {
+      const literalTokens = m[3].trim().split(/\s+/).filter(Boolean).map(t => JSON.stringify(t));
+      const extras = m[1] === 'run' ? ', check=True, capture_output=True' : '';
+      return `subprocess.${m[1]}([${literalTokens.join(', ')}, ${m[4].trim()}]${extras})`;
+    }
+  },
+  {
+    id: 'logging-except-python',
+    label: 'Journalisation de l\'erreur (Python)',
+    ruleIds: ['owasp.a09.logging'],
+    regex: /(\bexcept\b[^:\n]*:)([ \t]*)(return|pass)\b/,
+    needsPythonImport: 'logging',
+    replace: (m) => {
+      const varMatch = m[1].match(/\bas\s+([A-Za-z_]\w*)/);
+      const call = varMatch ? `logging.exception(${varMatch[1]})` : 'logging.exception("Erreur")';
+      return `${m[1]} ${call}; ${m[3]}`;
+    }
   },
   {
     id: 'logging-catch',
@@ -3039,7 +3498,8 @@ const AUTO_FIX_RULES = [
     id: 'hash-md5',
     label: 'Hachage MD5 remplacé par SHA-256',
     ruleIds: ['owasp.a02.weakcrypto'],
-    regex: /createHash\s*\(\s*['"]md5['"]\s*\)/i,
+    // Un mot de passe n'est jamais migré vers SHA-256 : voir la correction guidée
+    regex: /createHash\s*\(\s*['"]md5['"]\s*\)(?![^;]*(?:passw|pwd|mdp|mot_?de_?passe))/i,
     replace: () => "createHash('sha256')"
   }
 ];
@@ -3054,6 +3514,76 @@ AUTO_FIX_RULES.push({
   condition: (covered) => covered.has('sql-python-fstring') || covered.has('sql-python-concat'),
   replace: () => ''
 });
+
+function buildPythonParameterizedSqlFromTemplate(rawSql) {
+  const params = [];
+  let identifiantDynamique = false;
+  let sql = '';
+  let last = 0;
+  const re = /(['"]?)\{([^}:!]+)\}\1/g;
+  let match;
+  while ((match = re.exec(rawSql)) !== null) {
+    const before = rawSql.slice(last, match.index);
+    if (/\b(?:FROM|JOIN|INTO|UPDATE|TABLE|ORDER\s+BY|GROUP\s+BY|SELECT|SET)\s*$/i.test(sql + before)) {
+      identifiantDynamique = true;
+    }
+    sql += before + '?';
+    params.push(match[2].trim());
+    last = match.index + match[0].length;
+  }
+  sql += rawSql.slice(last);
+  if (identifiantDynamique || params.length === 0) return null;
+  if (!/\b(?:SELECT|INSERT|UPDATE|DELETE)\b/i.test(sql)) return null;
+  return { sql, params };
+}
+
+function buildPythonParameterizedSqlFromConcat(rawExpr) {
+  const parts = rawExpr.split(/\s*\+\s*/).map(p => p.trim()).filter(Boolean);
+  if (parts.length < 2) return null;
+  const params = [];
+  let sql = '';
+  let identifiantDynamique = false;
+  for (const part of parts) {
+    const strMatch = part.match(/^(['"])([\s\S]*)\1$/);
+    if (strMatch) {
+      sql += strMatch[2];
+    } else {
+      if (/\b(?:FROM|JOIN|INTO|UPDATE|TABLE|ORDER\s+BY|GROUP\s+BY|SELECT|SET)\s*['"]?\s*$/i.test(sql)) {
+        identifiantDynamique = true;
+      }
+      if (sql.endsWith("'") || sql.endsWith('"')) sql = sql.slice(0, -1);
+      sql += '?';
+      params.push(part);
+    }
+  }
+  sql = sql.replace(/\?['"]/g, '?');
+  if (identifiantDynamique || params.length === 0) return null;
+  if (!/\b(?:SELECT|INSERT|UPDATE|DELETE)\b/i.test(sql)) return null;
+  return { sql, params };
+}
+
+function splitCmdArgsFromTemplate(raw) {
+  const tokens = raw.trim().split(/\s+/).filter(Boolean);
+  if (!tokens.length) return null;
+  const out = [];
+  for (const t of tokens) {
+    const onlyExpr = t.match(/^\{([^}:!]+)\}$/);
+    if (onlyExpr) {
+      out.push(onlyExpr[1].trim());
+    } else if (/\{[^}]+\}/.test(t)) {
+      return null;
+    } else {
+      out.push(JSON.stringify(t));
+    }
+  }
+  return out;
+}
+
+function ensurePythonImport(code, moduleName) {
+  const re = new RegExp(`^\\s*(?:import\\s+[^\\n]*\\b${moduleName}\\b|from\\s+${moduleName}\\b)`, 'm');
+  if (re.test(code)) return code;
+  return `import ${moduleName}\n${code}`;
+}
 
 function lineIndentAt(source, index) {
   const lineStart = source.lastIndexOf('\n', index - 1) + 1;
@@ -3074,6 +3604,8 @@ function collectRuleEdits(rule, source, edits) {
       start: m.index,
       end: m.index + m[0].length,
       replacement,
+      fixId: rule.id,
+      needsPythonImport: rule.needsPythonImport || null,
       ruleId: rule.ruleIds[0],
       ruleIds: rule.ruleIds,
       label: rule.label
@@ -3088,7 +3620,7 @@ function computeAutomaticFixes(code) {
   AUTO_FIX_RULES.forEach(rule => {
     if (!rule.conditional) collectRuleEdits(rule, source, raw);
   });
-  const covered = new Set(raw.map(e => e.ruleId));
+  const covered = new Set(raw.map(e => e.fixId || e.ruleId));
   AUTO_FIX_RULES.forEach(rule => {
     if (rule.conditional && rule.condition(covered)) collectRuleEdits(rule, source, raw);
   });
@@ -3109,7 +3641,51 @@ function computeAutomaticFixes(code) {
 }
 
 function evaluateAvailableFixes(code) {
-  return computeAutomaticFixes(code).count;
+  return computeAutoFixState(code).count;
+}
+
+// ── Correcteur sûr (correcteur.js) : syntaxe + ré-analyse après chaque correctif ─
+function computeCorrectionPlan(code, filename) {
+  const source = String(code ?? '');
+  const file = filename || STATE.currentFile.name || 'source.code';
+  if (!source.trim()) {
+    return { code: source, fichier: file, langue: '', appliquees: [], restantes: [], recommandations: [], fauxPositifsPossibles: [], bilan: { alertesAvant: 0, corrigees: 0, manuelles: 0, fauxPositifsPossibles: 0, passages: 0 } };
+  }
+  const key = `${file}\u0000${source}`;
+  if (CORRECTION_PLAN_CACHE.has(key)) return CORRECTION_PLAN_CACHE.get(key);
+  const engine = window.VibeCheckCorrecteur;
+  if (typeof engine?.corriger !== 'function') return null;
+  try {
+    const plan = engine.corriger(source, file);
+    CORRECTION_PLAN_CACHE.set(key, plan);
+    if (CORRECTION_PLAN_CACHE.size > 8) CORRECTION_PLAN_CACHE.delete(CORRECTION_PLAN_CACHE.keys().next().value);
+    return plan;
+  } catch (err) {
+    console.warn('[Correcteur]', err);
+    return null;
+  }
+}
+
+// Retourne { plan, edits, count }. Utilise correcteur.js s'il est chargé, sinon
+// les correctifs de secours d'AUTO_FIX_RULES.
+function computeAutoFixState(code, filename) {
+  const source = String(code ?? '');
+  const plan = computeCorrectionPlan(source, filename);
+  if (plan) {
+    const edits = (plan.appliquees || []).map(a => ({
+      start: 0,
+      end: 0,
+      replacement: a.apres ?? '',
+      avant: a.avant ?? '',
+      apres: a.apres ?? '',
+      ruleId: a.ruleId,
+      ruleIds: a.ruleIds || [a.ruleId],
+      label: a.label || a.ruleId,
+      line: a.ligne ?? a.line ?? 1
+    }));
+    return { plan, edits, count: edits.length };
+  }
+  return { plan: null, ...computeAutomaticFixes(source) };
 }
 
 // ── États lisibles des boutons d'action (chargement / succès / erreur) ────────
@@ -3137,12 +3713,7 @@ function setActionButtonState(btn, state, idleLabel, loadingLabel) {
   }
 }
 
-function setFixStatus(message, type = 'info') {
-  const el = document.getElementById('fixStatusMessage');
-  if (!el) return;
-  el.textContent = message || '';
-  el.className = `fix-status-message is-${type}${message ? '' : ' hidden'}`;
-}
+
 
 // ── Aperçu des différences avant application ─────────────────────────────────
 function renderFixPreview(code, computed) {
@@ -3150,17 +3721,25 @@ function renderFixPreview(code, computed) {
   const badge = document.getElementById('fixCountBadge');
   if (!preview) return 0;
   const source = String(code ?? '');
-  const { edits } = computed || computeAutomaticFixes(source);
+  const state = computed && Array.isArray(computed.edits) ? computed : computeAutoFixState(source);
+  const { edits } = state;
   preview.textContent = '';
 
+  STATE.correctifsDisponibles = edits.length;
+  if (STATE.fixesApplied > 0 && state.plan) STATE.fixesRemaining = state.plan.restantes.length + edits.length;
   if (badge) {
-    badge.textContent = `${edits.length} correctif${edits.length > 1 ? 's' : ''} disponible${edits.length > 1 ? 's' : ''}`;
+    badge.textContent = STATE.fixesApplied > 0
+      ? bilanCorrections()
+      : `${edits.length} correctif${edits.length > 1 ? 's' : ''} disponible${edits.length > 1 ? 's' : ''}`;
   }
+  actualiserBoutons();
 
   if (edits.length === 0) {
     const empty = document.createElement('div');
     empty.className = 'fix-diff-empty';
-    empty.textContent = 'Aucune correction entièrement automatique disponible pour ce code.';
+    empty.textContent = STATE.fixesApplied > 0
+      ? 'Toutes les corrections automatiques sont appliquées.'
+      : 'Aucune correction entièrement automatique disponible pour ce code.';
     preview.appendChild(empty);
     return 0;
   }
@@ -3175,14 +3754,17 @@ function renderFixPreview(code, computed) {
     head.textContent = `Ligne ${edit.line} · ${edit.label}`;
     item.appendChild(head);
 
+    const oldText = edit.avant !== undefined ? String(edit.avant) : source.slice(edit.start, edit.end);
+    const newText = edit.apres !== undefined ? String(edit.apres) : String(edit.replacement);
+
     const oldBlock = document.createElement('pre');
     oldBlock.className = 'fix-diff-old';
-    oldBlock.textContent = source.slice(edit.start, edit.end).split('\n').map(l => `- ${l}`).join('\n');
+    oldBlock.textContent = oldText.split('\n').map(l => `- ${l}`).join('\n');
     item.appendChild(oldBlock);
 
     const newBlock = document.createElement('pre');
     newBlock.className = 'fix-diff-new';
-    newBlock.textContent = String(edit.replacement).split('\n').map(l => `+ ${l}`).join('\n');
+    newBlock.textContent = newText.split('\n').map(l => `+ ${l}`).join('\n');
     item.appendChild(newBlock);
 
     preview.appendChild(item);
@@ -3198,175 +3780,389 @@ function renderFixPreview(code, computed) {
   return edits.length;
 }
 
-function renderManualFixMessage(coveredRuleIds) {
+function renderManualFixMessage(coveredRuleIds, restantes, recommandations) {
   const msg = document.getElementById('fixManualMessage');
   if (!msg) return;
-  const remaining = STATE.findings.filter(f => !coveredRuleIds || !coveredRuleIds.has(f.ruleId));
-  if (remaining.length === 0) {
+  const remaining = Array.isArray(restantes)
+    ? restantes.map(r => ({
+        title: r.title || r.ruleId,
+        line: r.line ?? r.ligne,
+        guidee: Boolean(r.aAdapter)
+      }))
+    : STATE.findings
+      .filter(f => !coveredRuleIds || !coveredRuleIds.has(f.ruleId))
+      .map(f => ({ title: f.title || f.ruleId, line: f.line, guidee: Boolean(getAideGuidee(f)) }));
+  const conseils = Array.isArray(recommandations) ? recommandations.filter(Boolean) : [];
+  if (remaining.length === 0 && conseils.length === 0) {
     msg.classList.add('hidden');
     msg.textContent = '';
     return;
   }
-  const titles = remaining.slice(0, 4).map(f => `${f.title || f.ruleId}${f.line ? ` (L.${f.line})` : ''}`);
-  const extra = remaining.length > 4 ? `, +${remaining.length - 4} autre${remaining.length - 4 > 1 ? 's' : ''}` : '';
-  msg.textContent = `${remaining.length} faille${remaining.length > 1 ? 's' : ''} sans correction automatique : ${titles.join(', ')}${extra}. À corriger manuellement (voir la correction recommandée dans la liste des alertes).`;
+  const parts = [];
+  if (remaining.length > 0) {
+    const titles = remaining.slice(0, 4).map(f => `${f.title || f.ruleId}${f.line ? ` (L.${f.line})` : ''}`);
+    const extra = remaining.length > 4 ? `, +${remaining.length - 4} autre${remaining.length - 4 > 1 ? 's' : ''}` : '';
+    parts.push(`${remaining.length} faille${remaining.length > 1 ? 's' : ''} sans correction automatique : ${titles.join(', ')}${extra}. À corriger manuellement (voir la correction recommandée dans la liste des alertes).`);
+    const guidees = remaining.filter(f => f.guidee).length;
+    if (guidees > 0) {
+      parts.push(`${guidees} correction${guidees > 1 ? 's' : ''} guidée${guidees > 1 ? 's' : ''} « À adapter » : exemple à copier dans le détail de l’alerte (le code n’est pas modifié automatiquement).`);
+    }
+  }
+  if (conseils.length > 0) {
+    parts.push(`Contrôles de sécurité logique à vérifier : ${conseils.join(' | ')}`);
+  }
+  msg.textContent = parts.join('\n');
+  msg.style.whiteSpace = 'pre-line';
   msg.classList.remove('hidden');
 }
 
 function refreshRemediationPanel(code, showPanel = false) {
   const block = document.getElementById('fixConfirmationSection');
   if (!block) return 0;
-  const computed = computeAutomaticFixes(code);
+  const computed = computeAutoFixState(code);
   renderFixPreview(code, computed);
   const covered = new Set();
   computed.edits.forEach(e => (e.ruleIds || [e.ruleId]).forEach(id => covered.add(id)));
-  renderManualFixMessage(covered);
+  renderManualFixMessage(
+    covered,
+    computed.plan ? computed.plan.restantes : undefined,
+    computed.plan ? computed.plan.recommandations : []
+  );
   document.getElementById('btnUndoFix')?.classList.toggle('hidden', !STATE.undoFix);
   if (showPanel || STATE.undoFix || computed.edits.length > 0) {
     block.classList.remove('hidden');
   }
+  updatePrimaryActionHighlight(computed.edits.length);
   return computed.edits.length;
 }
 
-// ── Application réelle des corrections, de la dernière ligne vers la première ─
+// ── Application réelle des corrections vérifiées par correcteur.js ────────────
 function applyAutomaticFixes() {
+  if (operationEnCours()) return;
   const area = document.getElementById('codeEditorArea');
   if (!area) return;
   const originalCode = area.value || STATE.currentFile.code || '';
   STATE.currentFile.code = originalCode;
-  const btn = document.getElementById('btnConfirmFix');
-  const { edits } = computeAutomaticFixes(originalCode);
+  const state = computeAutoFixState(originalCode);
+  const { edits, plan } = state;
 
   if (edits.length === 0) {
-    renderManualFixMessage(new Set());
-    setFixStatus('Aucune correction entièrement automatique applicable sur ce code.', 'info');
-    setActionButtonState(btn, 'idle', 'Tout corriger');
-    showToast('Aucune correction automatique applicable : voir les failles à corriger manuellement.', 'info');
+    renderManualFixMessage(
+      new Set(),
+      plan ? plan.restantes : undefined,
+      plan ? plan.recommandations : []
+    );
+    afficherMessage('remediation', 'rien', raisonAucunCorrectif());
     return;
   }
 
   try {
-    setActionButtonState(btn, 'loading', 'Tout corriger', 'Correction en cours…');
-    setFixStatus(`Application de ${edits.length} correctif${edits.length > 1 ? 's' : ''} de la dernière ligne vers la première…`, 'info');
 
-    let updated = originalCode;
-    let boundary = Infinity;
-    let applied = 0;
-    edits.forEach(edit => {
-      if (edit.end > boundary) return;
-      updated = updated.slice(0, edit.start) + edit.replacement + updated.slice(edit.end);
-      boundary = edit.start;
-      applied++;
-    });
+    let updated;
+    let applied = edits.length;
+    if (plan && typeof plan.code === 'string') {
+      updated = plan.code;
+    } else {
+      updated = originalCode;
+      let boundary = Infinity;
+      applied = 0;
+      const neededImports = new Set();
+      edits.forEach(edit => {
+        if (edit.end > boundary) return;
+        updated = updated.slice(0, edit.start) + edit.replacement + updated.slice(edit.end);
+        if (edit.needsPythonImport) neededImports.add(edit.needsPythonImport);
+        boundary = edit.start;
+        applied++;
+      });
+      if ((STATE.currentFile.name || '').toLowerCase().endsWith('.py')) {
+        neededImports.forEach(mod => { updated = ensurePythonImport(updated, mod); });
+      }
+    }
 
-    STATE.undoFix = { code: originalCode, filename: STATE.currentFile.name || 'source.code' };
-    area.value = updated;
-    STATE.currentFile.code = updated;
-    updateEditorGutter();
+    STATE.undoFix = { code: originalCode, filename: STATE.currentFile.name || 'source.code', dejaCorrigees: STATE.fixesApplied };
+    STATE.fixesApplied += applied;
+    STATE.fixesRemaining = plan && Array.isArray(plan.restantes) ? plan.restantes.length : 0;
+    definirCodeCourant(updated);
     STATE.keepFixPanel = true;
 
-    renderFixPreview(updated, computeAutomaticFixes(updated));
+    renderFixPreview(updated, computeAutoFixState(updated));
     document.getElementById('btnUndoFix')?.classList.remove('hidden');
-    setActionButtonState(btn, 'success', 'Tout corriger');
-    setFixStatus(`${applied} correctif${applied > 1 ? 's' : ''} appliqué${applied > 1 ? 's' : ''}. Ré-analyse automatique en cours…`, 'success');
-    showToast(`${applied} correction${applied > 1 ? 's' : ''} appliquée${applied > 1 ? 's' : ''}. Ré-analyse automatique…`, 'success');
-
-    runFullAudit();
+    runFullAudit('remediation', {
+      bouton: 'btnConfirmFix',
+      texte: `${pluriel(applied, 'correctif')} en place, nouvelle analyse en cours…`,
+      fin: () => ['reussi', `${bilanCorrections()}. « Annuler » restaure le code précédent.`]
+    });
   } catch (err) {
-    setActionButtonState(btn, 'error', 'Tout corriger');
-    setFixStatus(`Erreur lors de l'application des correctifs : ${err.message}`, 'error');
-    showToast(`Erreur de correction : ${err.message}`, 'error');
+    afficherMessage('remediation', 'echec', `Correctifs non appliqués : ${err.message}`);
   }
+}
+
+// ── Correctif IA : validé par correcteur.js, appliqué seulement avec l'accord de l'utilisateur ──
+function ajouterCorrectifIA(finding, actions, parent, { suggestion = false } = {}) {
+  const moteur = window.VibeCheckCorrecteur;
+  const lireCode = () => document.getElementById('codeEditorArea')?.value || STATE.currentFile.code || '';
+  const fichier = STATE.currentFile.name || 'source.code';
+  if (!moteur?.resteACorriger) return;
+  if (!suggestion && !moteur.resteACorriger(computeCorrectionPlan(STATE.currentFile.code || '', fichier), finding)) return;
+  if (!moteur.fonctionConcernee(STATE.currentFile.code || '', fichier, finding.line)) return;
+
+  const zoneApercu = document.createElement('div');
+  zoneApercu.className = 'fix-diff-item hidden';
+  zoneApercu.setAttribute('aria-live', 'polite');
+  const creerBouton = (libelle, action) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'finding-editor-btn';
+    b.textContent = libelle;
+    b.addEventListener('click', action);
+    return b;
+  };
+  const ajouter = (balise, classe, contenu) => {
+    const el = document.createElement(balise);
+    el.className = classe;
+    el.textContent = contenu;
+    zoneApercu.appendChild(el);
+  };
+  const afficherMessage = (message) => {
+    zoneApercu.textContent = '';
+    ajouter('div', 'fix-diff-head', message);
+    zoneApercu.classList.remove('hidden');
+  };
+
+  const bouton = creerBouton('Proposer un correctif IA', async () => {
+    const code = lireCode();
+    const zone = moteur.fonctionConcernee(code, fichier, finding.line);
+    if (!zone || code.replace(/\r\n/g, '\n') !== String(STATE.currentFile.code || '').replace(/\r\n/g, '\n')) {
+      afficherMessage('Le code a changé depuis l’analyse : relancez-la avant de demander un correctif.');
+      return;
+    }
+    if (operationEnCours()) return;
+    _correctifIAEnCours = true;
+    actualiserBoutons();
+    setActionButtonState(bouton, 'loading', 'Proposer un correctif IA', 'Demande en cours…');
+    try {
+      const { fragment } = await appelerIA('corriger', {
+        fragment: code.split('\n').slice(zone.debut - 1, zone.fin).join('\n'),
+        filename: fichier,
+        regle: finding.ruleId,
+        titre: finding.title,
+        ligne: finding.line - zone.debut + 1
+      });
+      const resultat = moteur.validerCorrectif(code, fichier, suggestion ? null : finding, zone, fragment);
+      if (!resultat.ok) {
+        afficherMessage(`Correctif IA refusé : ${resultat.raison}`);
+        return;
+      }
+      afficherMessage(`Correctif IA, à vérifier · lignes ${zone.debut} à ${zone.fin} · syntaxe valide, ${suggestion
+        ? 'aucune nouvelle alerte ; le moteur ne connaît pas cette faille, vérifiez qu’elle est bien corrigée'
+        : 'alerte disparue à la nouvelle analyse'}`);
+      ajouter('pre', 'fix-diff-old', resultat.avant.split('\n').map(l => `- ${l}`).join('\n'));
+      ajouter('pre', 'fix-diff-new', resultat.apres.split('\n').map(l => `+ ${l}`).join('\n'));
+      const choix = document.createElement('div');
+      choix.className = 'flex justify-end gap-2 pt-1';
+      choix.append(
+        creerBouton('Ignorer', () => zoneApercu.classList.add('hidden')),
+        creerBouton('Appliquer ce correctif', () => {
+          if (lireCode() !== code) {
+            afficherMessage('Le code a changé depuis la proposition : demandez un nouveau correctif.');
+            return;
+          }
+          appliquerCorrectifIA(code, resultat.code, suggestion);
+        })
+      );
+      zoneApercu.appendChild(choix);
+    } catch (err) {
+      afficherMessage(`Aucun correctif proposé : ${err.message}`);
+    } finally {
+      _correctifIAEnCours = false;
+      actualiserBoutons();
+      setActionButtonState(bouton, 'idle', 'Proposer un correctif IA');
+    }
+  });
+  bouton.title = 'Envoie à OpenRouter la fonction concernée, secrets reconnus masqués. Rien n’est modifié sans votre accord.';
+  actions.appendChild(bouton);
+  parent.appendChild(zoneApercu);
+}
+
+function appliquerCorrectifIA(original, corrige, suggestion = false) {
+  const area = document.getElementById('codeEditorArea');
+  if (!area) return;
+  if (operationEnCours()) return;
+  STATE.undoFix = { code: original, filename: STATE.currentFile.name || 'source.code', dejaCorrigees: STATE.fixesApplied };
+  if (!suggestion) STATE.fixesApplied += 1; // une suggestion n'est pas une alerte du moteur
+  definirCodeCourant(corrige);
+  STATE.keepFixPanel = true;
+  refreshRemediationPanel(corrige, true);
+  runFullAudit('remediation', {
+    bouton: 'btnConfirmFix',
+    texte: 'Correctif IA en place, nouvelle analyse en cours…',
+    fin: () => ['reussi', `Correctif IA appliqué${suggestion ? '' : ` : ${bilanCorrections()}`}. « Annuler » restaure le code précédent.`]
+  });
 }
 
 function undoAutomaticFixes() {
   const undo = STATE.undoFix;
-  if (!undo) {
-    setFixStatus('Aucune correction à annuler.', 'info');
+  if (!undo || operationEnCours()) return;
+  STATE.undoFix = null;
+  STATE.fixesApplied = undo.dejaCorrigees || 0;
+  STATE.fixesRemaining = 0;
+  STATE.keepFixPanel = true;
+  definirCodeCourant(undo.code);
+  refreshRemediationPanel(undo.code, true);
+  runFullAudit('remediation', {
+    bouton: 'btnUndoFix',
+    texte: 'Annulation, nouvelle analyse en cours…',
+    fin: () => ['reussi', 'Corrections annulées : code précédent restauré.']
+  });
+}
+
+// ── Optimisation par l'IA : contrôlée par optimisation-ia.js, appliquée seulement avec accord ──
+let _optimisationRequete = 0;
+let _propositionEnAttente = false;
+let _codeOptimise = null; // code appliqué, tant que « Annuler » est proposé
+
+
+function fermerApercuOptimisation() {
+  _optimisationRequete++; // une réponse encore en route sera ignorée
+  _codeOptimise = null;
+  _propositionEnAttente = false;
+  _optimisationEnCours = false;
+  actualiserBoutons();
+  const zone = document.getElementById('perfApercu');
+  if (zone) {
+    zone.textContent = '';
+    zone.classList.add('hidden');
+  }
+  afficherMessage('optimisation', '', '');
+}
+
+const lireCodeEditeur = () =>
+  (document.getElementById('codeEditorArea')?.value || STATE.currentFile.code || '').replace(/\r\n/g, '\n');
+
+function boutonsOptimisation(zone, actions) {
+  const barre = document.createElement('div');
+  barre.className = 'flex justify-end gap-2 pt-1';
+  actions.forEach(([libelle, action]) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'finding-editor-btn';
+    b.textContent = libelle;
+    b.addEventListener('click', action);
+    barre.appendChild(b);
+  });
+  zone.appendChild(barre);
+}
+
+function remplacerCodeOptimise(code, texte, bilan) {
+  definirCodeCourant(code);
+  STATE.undoFix = null; // restaurer un état plus ancien effacerait ce changement
+  runFullAudit('optimisation', { bouton: 'btnCleanCode', texte, fin: () => ['reussi', bilan] });
+}
+
+function appliquerOptimisation(avant, apres, gain) {
+  if (operationEnCours()) return;
+  if (lireCodeEditeur() !== avant) {
+    fermerApercuOptimisation();
+    afficherMessage('optimisation', 'echec', 'Le code a changé depuis la proposition : relancez l’optimisation.');
     return;
   }
-  const btn = document.getElementById('btnUndoFix');
-  try {
-    setActionButtonState(btn, 'loading', 'Annuler', 'Annulation…');
-    STATE.undoFix = null;
-    STATE.keepFixPanel = true;
-
-    const area = document.getElementById('codeEditorArea');
-    if (area) area.value = undo.code;
-    STATE.currentFile.code = undo.code;
-    updateEditorGutter();
-    document.getElementById('btnUndoFix')?.classList.add('hidden');
-
-    renderFixPreview(undo.code, computeAutomaticFixes(undo.code));
-    setActionButtonState(btn, 'success', 'Annuler');
-    setFixStatus('Corrections annulées : code d\'origine restauré. Ré-analyse automatique en cours…', 'info');
-    showToast('Corrections annulées. Code d\'origine restauré.', 'info');
-
-    runFullAudit();
-  } catch (err) {
-    setActionButtonState(btn, 'error', 'Annuler');
-    setFixStatus(`Erreur lors de l'annulation : ${err.message}`, 'error');
-    showToast(`Erreur d'annulation : ${err.message}`, 'error');
-  }
-}
-
-async function cleanPerformanceIssues() {
-  const btn = document.getElementById('btnCleanCode');
-  const statusEl = document.getElementById('perfStatusMessage');
-  const setPerfStatus = (message, type = 'info') => {
-    if (!statusEl) return;
-    statusEl.textContent = message || '';
-    statusEl.className = `fix-status-message is-${type}${message ? '' : ' hidden'}`;
-  };
-
-  try {
-    setActionButtonState(btn, 'loading', 'Optimiser', 'Optimisation…');
-    setPerfStatus('Nettoyage des doublons et des lignes vides…', 'info');
-
-    const area = document.getElementById('codeEditorArea');
-    if (!area) throw new Error('Éditeur indisponible.');
-    STATE.currentFile.code = area.value || STATE.currentFile.code;
-    const lines = STATE.currentFile.code.split('\n');
-    const before = lines.length;
-    const cleaned = lines.filter((cur, i) => {
-      if (i > 0 && cur.trim().length > 3 && cur.trim() === lines[i - 1].trim()) return false;
-      return true;
-    });
-
-    const finalLines = [];
-    let blankCount = 0;
-    cleaned.forEach(l => {
-      if (l.trim() === '') {
-        blankCount++;
-        if (blankCount <= 2) finalLines.push(l);
-      } else {
-        blankCount = 0;
-        finalLines.push(l);
-      }
-    });
-
-    const removed = before - finalLines.length;
-    if (removed <= 0) {
-      setActionButtonState(btn, 'idle', 'Optimiser');
-      setPerfStatus('Aucun problème de performance à corriger.', 'info');
-      showToast('Aucun problème de performance détecté.', 'info');
+  fermerApercuOptimisation();
+  const zone = document.getElementById('perfApercu');
+  boutonsOptimisation(zone, [['Annuler l’optimisation', () => {
+    if (operationEnCours()) return;
+    if (lireCodeEditeur() !== apres) {
+      afficherMessage('optimisation', 'echec', 'Annulation impossible : le code a été modifié depuis l’optimisation.');
       return;
     }
+    fermerApercuOptimisation();
+    remplacerCodeOptimise(avant, 'Annulation, nouvelle analyse en cours…', 'Optimisation annulée : code précédent restauré.');
+  }]]);
+  zone.classList.remove('hidden');
+  _codeOptimise = apres;
+  remplacerCodeOptimise(apres, 'Optimisation en place, nouvelle analyse en cours…', `Optimisation appliquée : ${gain}.`);
+}
 
-    area.value = finalLines.join('\n');
-    STATE.currentFile.code = area.value;
-    updateEditorGutter();
+function afficherApercuOptimisation(avant, apres, lignesGagnees) {
+  const zone = document.getElementById('perfApercu');
+  if (!zone) return;
+  const s = Math.abs(lignesGagnees) > 1 ? 's' : '';
+  const gain = lignesGagnees >= 0
+    ? `${lignesGagnees} ligne${s} gagnée${s}`
+    : `${-lignesGagnees} ligne${s} ajoutée${s}`;
+  afficherMessage('optimisation', 'reussi', `Proposition de l’IA à vérifier : ${gain}. Relisez l’avant/après, le comportement n’est pas testé. Le fichier et son score ne changent qu’après « Appliquer ».`);
+  const liste = document.createElement('div');
+  liste.className = 'fix-diff-preview';
+  window.VibeCheckOptimisationIA.differences(avant, apres).forEach(bloc => {
+    const item = document.createElement('div');
+    item.className = 'fix-diff-item';
+    const ajouter = (balise, classe, texte) => {
+      const el = document.createElement(balise);
+      el.className = classe;
+      el.textContent = texte;
+      item.appendChild(el);
+    };
+    ajouter('div', 'fix-diff-head', `Ligne ${bloc.ligne}`);
+    if (bloc.avant.length) ajouter('pre', 'fix-diff-old', bloc.avant.map(l => `- ${l}`).join('\n'));
+    if (bloc.apres.length) ajouter('pre', 'fix-diff-new', bloc.apres.map(l => `+ ${l}`).join('\n'));
+    liste.appendChild(item);
+  });
+  _propositionEnAttente = true;
+  zone.textContent = '';
+  zone.appendChild(liste);
+  boutonsOptimisation(zone, [
+    ['Annuler', () => { fermerApercuOptimisation(); afficherMessage('optimisation', 'rien', 'Proposition écartée : fichier inchangé.'); }],
+    ['Appliquer', () => appliquerOptimisation(avant, apres, gain)]
+  ]);
+  zone.classList.remove('hidden');
+}
 
-    setActionButtonState(btn, 'success', 'Optimiser');
-    setPerfStatus(`${removed} ligne${removed > 1 ? 's' : ''} nettoyée${removed > 1 ? 's' : ''}. Ré-analyse automatique en cours…`, 'success');
-    showToast(`${removed} ligne${removed > 1 ? 's' : ''} nettoyée${removed > 1 ? 's' : ''}. Ré-analyse automatique…`, 'success');
-    runFullAudit();
+function signalerEchecOptimisation(raison) {
+  afficherMessage('optimisation', 'echec', `Échec de l’IA : ${raison} Aucune modification, le fichier et le score sont inchangés.`);
+}
+
+async function optimiserFichierAvecIA() {
+  const moteur = window.VibeCheckOptimisationIA;
+  const code = lireCodeEditeur();
+  const fichier = STATE.currentFile.name || 'source.code';
+  if (!moteur || !code.trim() || operationEnCours()) return;
+  effacerMessages();
+  if (code === _codeOptimise) {
+    afficherMessage('optimisation', 'rien', 'Aucune optimisation à proposer');
+    allerA('optimisation');
+    return;
+  }
+  fermerApercuOptimisation();
+  const requete = _optimisationRequete;
+  if (!moteur.peutEtreOptimise(code, fichier)) {
+    afficherMessage('optimisation', 'echec', 'Optimisation impossible : la syntaxe de ce fichier ne peut pas être vérifiée (JavaScript et Python seulement).');
+    allerA('optimisation');
+    return;
+  }
+  _optimisationEnCours = true;
+  actualiserBoutons();
+  afficherMessage('optimisation', 'encours', 'Demande envoyée à l’IA (60 secondes au plus)…');
+  allerA('optimisation');
+  try {
+    const { code: propose } = await appelerIA('optimiser', { code, filename: fichier });
+    if (requete !== _optimisationRequete) return;
+    if (!propose) {
+      afficherMessage('optimisation', 'rien', 'Aucune optimisation à proposer. Aucune modification.');
+      return;
+    }
+    const controle = moteur.validerOptimisation(code, propose, fichier);
+    if (controle.ok) afficherApercuOptimisation(code, propose, controle.lignesGagnees);
+    else signalerEchecOptimisation(`proposition refusée, ${controle.raison}`);
   } catch (err) {
-    setActionButtonState(btn, 'error', 'Optimiser');
-    setPerfStatus(`Erreur d'optimisation : ${err.message}`, 'error');
-    showToast(`Erreur d'optimisation : ${err.message}`, 'error');
+    if (requete === _optimisationRequete) signalerEchecOptimisation(err.message);
+  } finally {
+    if (requete === _optimisationRequete) {
+      _optimisationEnCours = false;
+      actualiserBoutons();
+      allerA('optimisation');
+    }
   }
 }
+
 
 // ── Exportation du rapport d'audit ────────────────────────────────────────────
 function downloadReport() {
@@ -3439,11 +4235,7 @@ function downloadReport() {
     ${escapeHtml(threshold.message)}
   </div>`;
 
-  const aiSummary = document.getElementById('aiSummaryText').textContent.trim();
-  const aiSection = aiSummary && aiSummary !== 'Cliquez sur "Générer" pour obtenir une synthèse d\'expertise.'
-    ? `<h2 style="color:#60a5fa;font-size:13px;font-weight:700;margin:24px 0 10px;text-transform:uppercase;letter-spacing:.05em">Synthèse d'Expertise Gemini AI</h2>
-       <div style="background:#161b22;border:1px solid #30363d;border-radius:6px;padding:14px;font-size:12px;color:#cbd5e1;white-space:pre-wrap;line-height:1.6">${escapeHtml(aiSummary)}</div>`
-    : '';
+  const aiSection = '';
 
   const html = `<!DOCTYPE html>
 <html lang="fr"><head><meta charset="UTF-8"><title>Rapport VibeCheck — ${escapeHtml(STATE.currentFile.name)}</title>
@@ -3530,12 +4322,33 @@ function downloadReport() {
 
 function downloadCurrentFile() {
   if (!STATE.currentFile.name) { showToast('Aucun fichier chargé.', 'error'); return; }
-  const blob = new Blob([document.getElementById('codeEditorArea').value], { type: 'text/plain;charset=utf-8' });
+  const area = document.getElementById('codeEditorArea');
+  const texteCourant = area ? area.value : (STATE.currentFile.code || '');
+  const { contenu: content, modifie } = window.VibeCheckFichier.contenuATelecharger(STATE.projectFiles, STATE.currentFile.name, texteCourant);
+  const hasFixes = Number(STATE.fixesApplied) > 0;
+  const remaining = Number(STATE.fixesRemaining) || 0;
+  const baseName = STATE.currentFile.name.replace(/^(?:secured|partial)_/, '');
+  const downloadName = !hasFixes
+    ? STATE.currentFile.name
+    : remaining > 0
+      ? `partial_${baseName}`
+      : `secured_${baseName}`;
+  const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
   const url = URL.createObjectURL(blob);
-  const a = Object.assign(document.createElement('a'), { href: url, download: `secured_${STATE.currentFile.name}` });
+  const a = Object.assign(document.createElement('a'), { href: url, download: downloadName });
   a.click();
   URL.revokeObjectURL(url);
-  showToast(`Fichier téléchargé : secured_${STATE.currentFile.name}`, 'success');
+  if (_propositionEnAttente) {
+    showToast(`La proposition de l’IA n’est pas appliquée : ${downloadName} téléchargé sans elle. Cliquez d’abord sur « Appliquer ».`, 'warning');
+  } else if (!modifie) {
+    showToast(`Aucune modification : ${downloadName} téléchargé, identique au fichier importé.`, 'warning');
+  } else if (!hasFixes) {
+    showToast(`Fichier modifié téléchargé : ${downloadName}`, 'success');
+  } else if (remaining > 0) {
+    showToast(`Correction partielle (${remaining} alerte${remaining > 1 ? 's' : ''} manuelle${remaining > 1 ? 's' : ''} restante${remaining > 1 ? 's' : ''}) : ${downloadName} téléchargé (non sécurisé).`, 'warning');
+  } else {
+    showToast(`Fichier corrigé téléchargé : ${downloadName}`, 'success');
+  }
 }
 
 // ── Chargement dépôts GitHub (Publics & Privés) ─────────────────────────────
@@ -3628,7 +4441,7 @@ async function loadRepositoryFiles(fullName) {
     renderFileTree();
     showToast(`${files.length} fichiers chargés depuis ${fullName}`, 'success');
 
-    // Charger et lancer automatiquement le scan existant sur le premier fichier
+    // Charger le premier fichier dans l'éditeur ; l'analyse reste déclenchée par l'utilisateur
     if (STATE.projectFiles[0]) {
       await fetchGitHubFileContent(STATE.projectFiles[0]);
     }
@@ -3683,11 +4496,12 @@ async function fetchGitHubFileContent(fileObj) {
 
     const content = data.content || '';
     fileObj.code = content;
+    delete fileObj.original;
 
-    // Charge dans l'Éditeur Source et lance automatiquement le scan existant
+    // Charge dans l'Éditeur Source, sans lancer l'analyse (déclenchée par le bouton dédié)
     loadCodeIntoApp(content, fileObj.name);
     renderFileTree();
-    showToast(`Fichier ${fileObj.name} chargé et analysé.`, 'success');
+    showToast(`Fichier ${fileObj.name} chargé et prêt pour l'analyse.`, 'success');
   } catch (err) {
     showToast(`Erreur ouverture fichier : ${err.message}`, 'error');
   }

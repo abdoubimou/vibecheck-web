@@ -31,10 +31,11 @@ nécessite le port 3000. Pour lancer sans ouvrir le navigateur : NO_OPEN=1.
 - public/bench-stats.js : statistiques générées par scripts/bench.js
                         (fichier généré, ne pas modifier à la main).
 - scripts/bench.js    : benchmark reproductible sur les fixtures du dépôt
-                        (lit public/engine.js, aucune valeur codée en dur).
+                        (lit public/engine-hybrid.js, aucune valeur codée en dur).
 - package.json        : copie du package.json du dépôt + script « bench ».
-- public/app.js et public/engine.js : copies NON modifiées du dépôt
-                        (logique backend, OAuth, invité, moteur inchangés).
+- public/app.js      : interface adaptée au moteur hybride (scan SSE, repli
+                        local, rapport, remédiation, assistant).
+- public/engine-hybrid.js : moteur actif (AST + règles de engine.js).
 - preview-app.mjs / apercu.cmd : lanceur d'aperçu (démarre server.js ici).
 - Backend et projet : server.js, db.js, .env, package-lock.json, tests/,
   fixtures (vuln.js, vuln2.py, demo_vulnerable_app.py), .git et node_modules
@@ -58,13 +59,15 @@ Tu peux aussi passer un autre dossier en argument :
 
 4. TESTS EFFECTUÉS
 ------------------
-- npm test dans ce dossier : 5/5 tests du moteur passent.
+- npm test dans ce dossier : 44/44 tests automatisés passent (moteur hybride,
+  correcteur, assistant, qualité, historique).
 - Vérification navigateur (Chrome headless) : 41/41 contrôles OK, aucune
   erreur JS/console — landing (hero, démo, playground 4 exemples + 6 langages,
   avant/après, compteurs, note A04, footer), thèmes clair/sombre + persistance,
   tableau de bord invité (scan Remédiation, 4 jauges, donut, barres, 6
   résultats, filtres, détail dépliable, 8 diffs, Tout corriger + Annuler).
-- public/app.js et public/engine.js : identiques au dépôt (SHA-256 vérifié).
+- public/app.js et le moteur hybride : couverts par npm test et les
+  vérifications navigateur.
 
 5. TRAVAILLER ICI / REPORTER VERS LE DÉPÔT
 ------------------------------------------

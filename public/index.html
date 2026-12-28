@@ -38,9 +38,10 @@
   </script>
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="landing.css">
+  <link rel="stylesheet" href="assistant.css">
   <script src="bench-stats.js"></script>
 </head>
-<body class="bg-app-bg text-slate-200 h-full flex flex-col font-sans overflow-hidden select-none">
+<body class="bg-app-bg text-slate-200 h-full flex flex-col font-sans overflow-hidden">
 
   <!-- ── 1. ACCUEIL PUBLIC / LANDING ─────────────────────────────────────────── -->
   <div id="authScreen" class="landing-screen z-50">
@@ -121,7 +122,7 @@
             <div>
               <div class="section-kicker">Essayez maintenant</div>
               <h2 id="playground-title">Colle du code, vois les alertes.</h2>
-              <p>Le playground utilise le moteur local <code>engine.js</code>. Aucun code n'est envoyé au serveur.</p>
+              <p>Le playground utilise le moteur local hybride <code>engine-hybrid.js</code> (AST + analyse syntaxique). Aucun code n'est envoyé au serveur.</p>
             </div>
             <div class="playground-controls">
               <label for="playgroundLanguage" class="field-label">Langage</label>
@@ -301,7 +302,7 @@
         <button id="btnHeaderBack" type="button" class="text-xs px-2.5 py-1 bg-app-card hover:bg-slate-700 text-slate-300 rounded-tool border border-app-border transition font-mono" title="Déconnexion de la session">
           Déconnexion
         </button>
-        <label class="text-xs px-2.5 py-1 bg-blue-600 hover:bg-blue-500 text-white rounded-tool font-medium transition cursor-pointer">
+        <label id="btnImportFileLabel" class="text-xs px-2.5 py-1 bg-blue-600 hover:bg-blue-500 text-white rounded-tool font-medium transition cursor-pointer primary-action-btn">
           <input type="file" id="inputLocalFile" class="hidden" accept=".js,.py,.php,.java,.ts,.go,.c,.cpp,.html">
           <span>Importer un fichier</span>
         </label>
@@ -312,7 +313,7 @@
     <div class="flex-1 flex overflow-hidden">
 
       <!-- Barre latérale -->
-      <aside id="appSidebar" class="app-sidebar w-64 bg-app-panel border-r border-app-border flex flex-col flex-shrink-0">
+      <aside id="appSidebar" class="app-sidebar bg-app-panel border-r border-app-border flex flex-col flex-shrink-0">
 
         <!-- Statut d'authentification -->
         <div class="p-3 border-b border-app-border space-y-2">
@@ -334,7 +335,7 @@
             <span class="text-[11px] text-slate-400 font-medium block">Dépôt distant</span>
             <div class="flex gap-1">
               <input type="text" id="inputRepoUrl" placeholder="propriétaire/nom"
-                class="flex-1 px-2 py-1 bg-app-bg border border-app-border rounded-tool text-xs text-slate-200 placeholder-slate-600 focus:outline-none font-mono">
+                class="flex-1 min-w-0 px-2 py-1 bg-app-bg border border-app-border rounded-tool text-xs text-slate-200 placeholder-slate-600 focus:outline-none font-mono">
               <button id="btnFetchRepo" type="button" class="px-2.5 py-1 bg-app-card hover:bg-slate-700 text-slate-300 border border-app-border rounded-tool text-xs font-medium transition flex-shrink-0">
                 Charger
               </button>
@@ -373,11 +374,11 @@
           <div class="grid grid-cols-2 gap-2 text-xs font-mono">
             <div class="bg-app-panel p-2 border border-app-border rounded-tool">
               <span class="text-slate-500 text-[10px] block font-sans">Sécurité</span>
-              <span id="scoreOwasp" class="text-xs font-semibold text-slate-300">100 / 100</span>
+              <span id="scoreOwasp" class="text-xs font-semibold text-slate-300">—</span>
             </div>
             <div class="bg-app-panel p-2 border border-app-border rounded-tool">
               <span class="text-slate-500 text-[10px] block font-sans">Performance</span>
-              <span id="scorePerf" class="text-xs font-semibold text-slate-300">100 / 100</span>
+              <span id="scorePerf" class="text-xs font-semibold text-slate-300">—</span>
             </div>
           </div>
           <div id="scoreTransitionBox" class="text-[11px] font-mono text-slate-400 border border-app-border p-1.5 bg-app-panel rounded-tool text-center hidden">
@@ -396,6 +397,7 @@
             <button id="tabEditor" type="button" class="tab-btn py-2 px-3 border-b-2 border-transparent text-slate-400 hover:text-slate-200">Éditeur</button>
           </div>
           <div class="flex items-center gap-1.5">
+            <div id="assistantDock"></div>
             <button id="btnDownloadReport" type="button" class="px-2 py-1 bg-app-card hover:bg-slate-700 text-slate-300 rounded-tool border border-app-border text-xs">Export HTML</button>
             <button id="btnDownload"       type="button" class="px-2 py-1 bg-app-card hover:bg-slate-700 text-slate-300 rounded-tool border border-app-border text-xs">Télécharger</button>
           </div>
@@ -412,7 +414,7 @@
                 <span class="text-xs text-slate-400 font-medium">Mode</span>
                 <div class="segmented-control" id="modeSegmentedControl">
                   <button type="button" class="segmented-btn active" data-mode="analyser">Analyse</button>
-                  <button type="button" class="segmented-btn" data-mode="optimiser">Optimisation</button>
+                  <button type="button" class="segmented-btn" data-mode="optimiser" title="Le fichier entier est envoyé à OpenRouter, secrets reconnus masqués. Rien n'est modifié sans votre accord.">Optimisation</button>
                   <button type="button" class="segmented-btn" data-mode="durcir">Remédiation</button>
                 </div>
               </div>
@@ -436,6 +438,12 @@
                 </div>
               </div>
 
+              <!-- Complément IA, désactivé par défaut -->
+              <label class="findings-check" title="Envoie le code, secrets reconnus masqués, à OpenRouter après l'analyse locale. Les suggestions ne changent pas le score.">
+                <input id="optionIA" type="checkbox" autocomplete="off">
+                <span>Compléter avec l'IA (code envoyé à OpenRouter)</span>
+              </label>
+
               <!-- Action de lancement -->
               <div class="flex items-center gap-2">
                 <span id="missionCurrentFileBadge" class="text-[11px] font-mono text-slate-400 truncate max-w-[180px]">Aucun fichier chargé</span>
@@ -445,6 +453,10 @@
               </div>
             </div>
           </div>
+
+          <!-- Section Analyse : message, progression et résumé -->
+          <div id="analyseSection" class="space-y-3">
+          <div id="analyseStatusMessage" class="op-message hidden" role="status" aria-live="polite"></div>
 
           <!-- Cadre de progression compact (SSE / scan local) -->
           <div id="scanProgressPanel" class="hidden scan-progress-panel border border-app-border bg-app-panel p-3 space-y-2 rounded-tool" role="region" aria-label="Progression de l'analyse">
@@ -486,12 +498,20 @@
                 <div id="chartTotalLabel" class="dashboard-total">0 alerte ouverte</div>
               </div>
               <div class="score-card">
-                <div class="score-value-line">
-                  <span id="securityScoreValue" class="score-value">100</span><span class="score-max">/100</span>
+                <div class="score-ring-wrap">
+                  <svg class="score-ring-svg" viewBox="0 0 80 80" aria-hidden="true">
+                    <circle class="score-ring-track" cx="40" cy="40" r="34"></circle>
+                    <circle id="securityScoreRing" class="score-ring-fill" cx="40" cy="40" r="34" stroke-dasharray="213.6" stroke-dashoffset="213.6"></circle>
+                  </svg>
+                  <div class="score-value-line">
+                    <span id="securityScoreValue" class="score-value">—</span><span class="score-max">/100</span>
+                  </div>
+                </div>
+                <div class="score-label-row">
+                  <span class="score-label">Score de sécurité</span>
                   <button id="btnScoreInfo" type="button" class="info-btn" aria-label="Comment le score de sécurité est-il calculé ?" data-tooltip="Score = 100 − pénalités. Alerte ouverte : Critique 25, Élevé 15, Moyen 10, Faible 5. Alerte corrigée : 25 % de ce poids (risque résiduel). Faux positif justifié : 0. Si aucune alerte n’est ouverte, plancher de 25.">i</button>
                 </div>
                 <div id="scoreDelta" class="score-delta hidden" aria-live="polite"></div>
-                <div class="score-label">Score de sécurité</div>
               </div>
             </div>
 
@@ -540,9 +560,16 @@
             <div id="chartSummaryText" class="dashboard-hint" aria-live="polite"></div>
           </div>
 
+          </div>
+
           <!-- État initial -->
-          <div id="emptyState" class="border border-app-border p-4 text-center text-slate-500 text-xs rounded-tool bg-app-panel">
-            Sélectionnez un fichier dans l'explorateur ou importez-en un, puis cliquez sur « Lancer l'analyse ».
+          <div id="emptyState" class="empty-state-card border border-app-border p-8 text-center rounded-tool bg-app-panel">
+            <svg class="empty-state-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3 20 7v6c0 5-3.5 7.5-8 8-4.5-.5-8-3-8-8V7l8-4Z"/>
+              <path d="m9 12 2 2 4-4"/>
+            </svg>
+            <p id="emptyStateText" class="text-xs text-slate-400">Importez un fichier ou choisissez-en un dans l'explorateur pour démarrer l'analyse.</p>
+            <button id="btnEmptyStateStart" type="button" class="mt-1 px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-tool text-xs font-medium transition">Importer un fichier</button>
           </div>
 
           <!-- Diagrammes interactifs sous le résumé -->
@@ -576,11 +603,12 @@
                 <span class="text-xs font-semibold text-slate-300">Diagnostic de qualité du code</span>
                 <span class="text-[11px] text-slate-500 hidden sm:inline">Doublons, indentation et lignes vides</span>
               </button>
-              <button id="btnCleanCode" type="button" class="text-xs px-2 py-0.5 bg-app-card hover:bg-slate-700 text-slate-300 rounded-tool border border-app-border">
-                Optimiser
+              <button id="btnCleanCode" type="button" title="Envoie le fichier entier à OpenRouter, secrets reconnus masqués. Rien n'est modifié sans votre accord." class="text-xs px-2 py-0.5 bg-app-card hover:bg-slate-700 text-slate-300 rounded-tool border border-app-border">
+                Optimiser avec l'IA
               </button>
             </div>
-            <div id="perfStatusMessage" class="fix-status-message hidden" role="status" aria-live="polite"></div>
+            <div id="perfStatusMessage" class="op-message hidden" role="status" aria-live="polite"></div>
+            <div id="perfApercu" class="hidden" aria-live="polite"></div>
             <div id="perfDetailsList" class="space-y-1 text-xs font-mono hidden"></div>
           </div>
 
@@ -626,17 +654,13 @@
             </div>
           </div>
 
-          <!-- Synthèse Gemini AI -->
-          <div id="aiSummaryBox" class="hidden bg-app-panel border border-app-border rounded-tool p-3 space-y-2">
-            <div class="flex items-center justify-between border-b border-app-border pb-1.5">
-              <span class="text-xs font-semibold text-slate-300">Synthèse d'analyse Gemini</span>
-              <button id="btnAskAi" type="button" class="text-xs px-2 py-0.5 bg-app-card hover:bg-slate-700 text-slate-300 rounded-tool border border-app-border">
-                Générer
-              </button>
+          <!-- Suggestions IA : à vérifier, hors score -->
+          <div id="iaSection" class="hidden bg-app-panel border border-app-border rounded-tool p-3 space-y-2" role="region" aria-label="Suggestions IA">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-semibold text-slate-200">Suggestions IA</span>
+              <span id="iaStatut" class="text-xs text-slate-400" aria-live="polite"></span>
             </div>
-            <div id="aiSummaryText" class="text-xs text-slate-400 leading-relaxed font-mono whitespace-pre-wrap">
-              Cliquez sur « Générer » pour obtenir une analyse complémentaire.
-            </div>
+            <ul id="iaListe"></ul>
           </div>
 
           <!-- Plan de Remédiation : aperçu des différences, Tout corriger, Annuler -->
@@ -650,15 +674,16 @@
             </p>
             <div id="fixDiffPreview" class="fix-diff-preview" aria-label="Aperçu des différences"></div>
             <div id="fixManualMessage" class="fix-manual-message hidden" role="status"></div>
-            <div id="fixStatusMessage" class="fix-status-message hidden" role="status" aria-live="polite"></div>
+            <div id="fixStatusMessage" class="op-message hidden" role="status" aria-live="polite"></div>
             <div class="flex flex-wrap items-center justify-end gap-2 pt-1">
+              <span id="fixDisabledReason" class="text-xs text-slate-400 mr-auto"></span>
               <button id="btnDismissFix" type="button" class="px-2.5 py-1 bg-app-card hover:bg-slate-700 text-slate-300 rounded-tool border border-app-border text-xs">
                 Ignorer
               </button>
               <button id="btnUndoFix" type="button" class="hidden px-2.5 py-1 bg-app-card hover:bg-slate-700 text-amber-300 rounded-tool border border-amber-800 text-xs" aria-label="Annuler les corrections appliquées">
                 Annuler
               </button>
-              <button id="btnConfirmFix" type="button" class="px-3 py-1 bg-emerald-700 hover:bg-emerald-600 text-white rounded-tool text-xs font-medium">
+              <button id="btnConfirmFix" type="button" disabled aria-describedby="fixDisabledReason" class="px-3 py-1 bg-emerald-700 hover:bg-emerald-600 text-white rounded-tool text-xs font-medium">
                 Tout corriger
               </button>
             </div>
@@ -676,7 +701,7 @@
           </div>
           <div class="flex-1 border border-app-border rounded-tool overflow-hidden flex bg-app-bg">
             <div id="editorGutter" class="w-12 bg-app-panel border-r border-app-border py-2 text-right font-mono text-[11px] text-slate-500 select-none overflow-hidden"></div>
-            <textarea id="codeEditorArea" spellcheck="false"
+            <textarea id="codeEditorArea" wrap="off" spellcheck="false"
               class="flex-1 p-2 font-mono text-xs text-slate-200 bg-app-bg focus:outline-none resize-none leading-relaxed select-text"></textarea>
           </div>
         </div>
@@ -694,12 +719,22 @@
   </div>
 
   <script type="module">
-    import { scanCode, scanCodeAsync, OWASP_RULES } from './engine.js';
+    import { scanCode, scanCodeAsync, OWASP_RULES } from './engine-hybrid.js';
     import * as VibeCheckQuality from './quality.js';
+    import * as VibeCheckCorrecteur from './correcteur.js';
+    import * as VibeCheckOptimisationIA from './optimisation-ia.js';
+    import * as VibeCheckOptimisation from './optimisation.js';
+    import * as VibeCheckFichier from './fichier-courant.js';
+    import { creerAssistant } from './assistant.js';
     window.scanCode = scanCode;
     window.scanCodeAsync = scanCodeAsync;
     window.OWASP_RULES = OWASP_RULES;
     window.VibeCheckQuality = VibeCheckQuality;
+    window.VibeCheckCorrecteur = VibeCheckCorrecteur;
+    window.VibeCheckOptimisationIA = VibeCheckOptimisationIA;
+    window.VibeCheckOptimisation = VibeCheckOptimisation;
+    window.VibeCheckFichier = VibeCheckFichier;
+    window.VibeCheckAssistant = { creerAssistant };
 
     // Charger les scripts après que les exports soient sur window
     const landingScript = document.createElement('script');

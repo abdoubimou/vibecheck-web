@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { performance } from 'node:perf_hooks';
-import { scanCode, OWASP_RULES } from '../public/engine.js';
+import { scanCode, OWASP_RULES } from '../public/engine-hybrid.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const scriptRoot = path.resolve(__dirname, '..');
