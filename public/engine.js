@@ -80,9 +80,9 @@ const OWASP_RULES = [
     regex: /(?:fetch|axios\.get|requests\.get)\s*\(\s*(?:req\.query|request\.args|req\.body)[^)]*\)/i,
     fix: 'Utiliser une liste blanche stricte de domaines autorisés et bloquer les IP privées/locales.'
   },
-  // A06:2021 Eval dangereux
+  // A03:2021 Eval dangereux (identifiant a06 conservé pour les statuts déjà enregistrés)
   {
-    id: 'owasp.a06.eval', category: 'A06:2021 Vulnerable Components', cwe: 'CWE-95',
+    id: 'owasp.a06.eval', category: 'A03:2021 Injection', cwe: 'CWE-95',
     severity: 'CRITIQUE', confidence: 'HAUTE', title: 'Exécution dynamique de code arbitraire (Eval/Pickle)',
     desc: 'L\'utilisation de eval(), Function() ou pickle.loads() permet l\'exécution directe d\'instructions non fiables.',
     regex: /\beval\s*\(|\bnew\s+Function\s*\(|pickle\.loads\s*\(/i,

@@ -51,7 +51,7 @@ lancé dans ce dossier :
   après échauffement, sur au moins 250 ms de mesure ;
 - nombre de règles : OWASP_RULES.length du moteur ;
 - couverture OWASP Top 10 : catégories réellement couvertes par ces règles
-  (9/10 aujourd'hui, A04 présente dans le top 10 mais aucune règle ne la
+  (8/10 aujourd'hui, A04 et A06 présentes dans le top 10 mais aucune règle ne les
   couvre : la landing l'indique explicitement sous les compteurs).
 Relance simplement « npm run bench » pour régénérer public/bench-stats.js.
 Tu peux aussi passer un autre dossier en argument :
@@ -59,7 +59,7 @@ Tu peux aussi passer un autre dossier en argument :
 
 4. TESTS EFFECTUÉS
 ------------------
-- npm test dans ce dossier : 44/44 tests automatisés passent (moteur hybride,
+- npm test dans ce dossier : 70/70 tests automatisés passent (moteur hybride,
   correcteur, assistant, qualité, historique).
 - Vérification navigateur (Chrome headless) : 41/41 contrôles OK, aucune
   erreur JS/console — landing (hero, démo, playground 4 exemples + 6 langages,

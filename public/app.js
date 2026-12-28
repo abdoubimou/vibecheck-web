@@ -117,143 +117,6 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 const SEVERITY_ORDER = ['CRITIQUE', 'ÉLEVÉ', 'MOYEN', 'FAIBLE'];
 const GAUGE_CIRCUMFERENCE = 2 * Math.PI * 30; // r=30 dans le SVG des jauges
 
-// ── Exemples vulnérables de référence ─────────────────────────────────────────
-const SAMPLE_EXPRESS_JS = `const express = require('express');
-const sqlite3 = require('sqlite3').verbose();
-const cors = require('cors');
-const crypto = require('crypto');
-const app = express();
-
-// Configuration globale
-const debug = true; // [MOYEN] Mode debug activé
-app.use(cors({ origin: '*' })); // [FAIBLE] CORS permissif
-app.use(express.urlencoded({ extended: true }));
-app.use(express.json());
-
-const db = new sqlite3.Database(':memory:');
-db.serialize(() => {
-    db.run("CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT, role TEXT, secret_data TEXT)");
-    db.run("INSERT INTO users VALUES (1, 'alice', 'user', 'Données confidentielles Alice')");
-    db.run("INSERT INTO users VALUES (2, 'admin', 'admin', 'Clé d API Secrète Admin')");
-});
-
-// [CRITIQUE] SQL Injection — Concaténation directe dans requête
-app.get('/search-user', (req, res) => {
-    const username = req.query.username;
-    const query = \`SELECT id, username, role FROM users WHERE username = '\${username}'\`;
-    db.all(query, [], (err, rows) => {
-        if (err) return res.status(500).send("Erreur : " + err.message);
-        res.json(rows);
-    });
-});
-
-// [ÉLEVÉ] Reflected XSS — Données utilisateur renvoyées non échappées
-app.get('/welcome', (req, res) => {
-    const name = req.query.name || 'Visiteur';
-    res.send(\`<h1>Bienvenue, \${name} !</h1><p>Merci de visiter notre plateforme.</p>\`);
-});
-
-// [ÉLEVÉ] IDOR / Broken Access Control — Accès objet direct sans vérification de session
-app.get('/api/user-data/:id', (req, res) => {
-    const userId = req.params.id;
-    db.get("SELECT secret_data FROM users WHERE id = ?", [userId], (err, row) => {
-        if (err || !row) return res.status(404).json({ error: "Non trouvé" });
-        res.json({ secret_data: row.secret_data });
-    });
-});
-
-// [MOYEN] Cookie de session sans protection HttpOnly
-app.post('/api/login', (req, res) => {
-    const token = crypto.createHash('md5').update("user_session").digest('hex'); // MD5 obsolète
-    res.cookie('auth_token', token);
-    res.json({ success: true });
-});
-
-// [FAIBLE] Absence de journalisation des erreurs (catch silencieux)
-app.get('/api/process', (req, res) => {
-    try {
-        const result = JSON.parse(req.query.data || '{}');
-        res.json(result);
-    } catch (err) {
-        return res.status(400).send("Format JSON invalide");
-    }
-});
-
-app.listen(3000, () => console.log('Serveur démarré sur http://localhost:3000'));
-`;
-
-const SAMPLE_FLASK_PY = `from flask import Flask, request, jsonify
-import sqlite3, os, subprocess, hashlib
-
-app = Flask(__name__)
-
-# [MOYEN] Mode Debug activé en production
-DEBUG = True
-
-# [CRITIQUE] Secret codé en dur dans le code source
-API_KEY = "AIzaSySecretApiKey123456789Hardcoded"
-
-# [CRITIQUE] SQL Injection — f-string sans paramétrage
-@app.route('/search')
-def search():
-    user_id = request.args.get('id')
-    conn = sqlite3.connect('test.db')
-    cursor = conn.cursor()
-    query = f"SELECT * FROM users WHERE id = {user_id}"
-    cursor.execute(query)
-    return jsonify(cursor.fetchall())
-
-# [CRITIQUE] OS Command Injection (RCE) — Concaténation dans os.system
-@app.route('/ping')
-def ping():
-    host = request.args.get('host')
-    os.system("ping -c 1 " + host)
-    return "Ping OK"
-
-# [ÉLEVÉ] IDOR / Broken Access Control — Accès direct via identifiant dans l'URL
-@app.route('/api/user/<id>')
-def get_user_profile(id):
-    conn = sqlite3.connect('test.db')
-    cursor = conn.cursor()
-    cursor.execute("SELECT * FROM profiles WHERE id = ?", (id,))
-    return jsonify(cursor.fetchone())
-
-# [FAIBLE] Absence de journalisation des erreurs
-@app.route('/api/compute')
-def compute():
-    try:
-        val = int(request.args.get('val', 0))
-        return jsonify({"result": 100 / val})
-    except Exception as e:
-        return jsonify({"error": "Erreur de calcul"}), 400
-
-if __name__ == '__main__':
-    app.run(debug=True)
-`;
-
-/**
- * Initialise les fichiers démo vulnérables dans l'explorateur et sélectionne vuln.js par défaut
- */
-function loadDefaultDemoFiles() {
-  if (STATE.projectFiles.length === 0) {
-    STATE.projectFiles = [
-      { name: 'vuln.js', path: 'vuln.js', language: 'javascript', code: SAMPLE_EXPRESS_JS },
-      { name: 'demo_vulnerable_app.py', path: 'demo_vulnerable_app.py', language: 'python', code: SAMPLE_FLASK_PY }
-    ];
-  }
-  renderFileTree();
-
-  if (!STATE.currentFile.code) {
-    const defaultFile = STATE.projectFiles[0];
-    STATE.currentFile = { name: defaultFile.name, code: defaultFile.code, language: defaultFile.language };
-    const area = document.getElementById('codeEditorArea');
-    if (area) area.value = defaultFile.code;
-    updateEditorGutter();
-    const fileBadge = document.getElementById('missionCurrentFileBadge');
-    if (fileBadge) fileBadge.textContent = defaultFile.name;
-  }
-}
-
 // ── Statuts des alertes, seuil « 0 critique ouverte » et score qualité ──────
 let _qualityReanalyzeTimer = null;
 
@@ -848,13 +711,14 @@ function showAppScreen(isGuestFirstTime = false, pushHistory = true) {
     history.pushState({ screen: 'app' }, '', window.location.pathname);
   }
 
-  // Pré-charger les fichiers démo vulnérables si aucun fichier n'est chargé
+  // Sans fichier importé, l'explorateur reste vide et invite à en importer un
   if (STATE.projectFiles.length === 0) {
-    loadDefaultDemoFiles();
+    renderFileTree();
+    updatePrimaryActionHighlight(0);
   }
 
   if (isGuestFirstTime) {
-    showToast('Session invitée active. Fichier vuln.js sélectionné pour analyse.', 'info');
+    showToast('Session invitée active. Importez un fichier pour démarrer l\'analyse.', 'info');
   }
 }
 

@@ -22,6 +22,7 @@ Ouvrir ensuite `http://localhost:<PORT>`, avec le même nom d'hôte que celui ut
 ## Architecture
 
 - `server.js` : API Express, OAuth GitHub (scope `read:user`), sessions SQLite, proxy GitHub, endpoint optionnel `/api/analyze` (Gemini, double passe JSON structuré, non utilisé par l'interface actuelle), scan SSE annulable.
+- `ia.js` : fonctions IA facultatives via OpenRouter (suggestions, correctifs, optimisation, questions), secrets reconnus masqués avant envoi, jamais comptées dans le score.
 - `db.js` : base SQLite `vibecheck.db` (utilisateurs sans token, sessions). Ne pas servir ce fichier.
 - `public/index.html`, `public/app.js`, `public/style.css` : interface servie par le serveur ; `app.js` pilote le scan, le rapport, le plan de remédiation (`correcteur.js`) et l'assistant explicatif (`assistant.js`).
 - `public/engine-hybrid.js` : moteur de détection actif (AST `@babel/parser` + règles syntaxiques de `public/engine.js`), avec repli sur `engine.js` pour les langages non JavaScript. Il applique les règles OWASP/CWE avec trois niveaux de rigueur (`rapide`, `standard`, `approfondi`).
@@ -29,8 +30,8 @@ Ouvrir ensuite `http://localhost:<PORT>`, avec le même nom d'hôte que celui ut
 - `public/correcteur.js` : corrections automatiques (SQLi, RCE, secrets, chiffrement faible, XSS, debug, cookie, CORS, journalisation), validées par contrôle de syntaxe et ré-analyse avec le moteur hybride, branchées dans le plan de remédiation.
 - `public/assistant.js`, `public/assistant-moteur.js`, `public/assistant-connaissances.js`, `public/assistant.css` : assistant explicatif local à base de règles (bulle, panneau, bouton « Expliquer avec l'assistant »), sans clé API ni appel réseau.
 - `public/quality.js` : statuts, empreintes, score et seuil qualité.
-- `tests/engine.test.js`, `tests/hybrid.test.js`, `tests/correcteur.test.js`, `tests/quality.test.js`, `tests/historique.test.js` : 44 tests automatisés (`npm test`).
-- `scripts/mesure.js` : mesure du corpus étiqueté (`tests/corpus`, 149 fichiers).
+- `tests/*.test.js` : 70 tests automatisés (`npm test`) : moteurs, correcteur, qualité, historique, fichier courant et fonctions IA (API simulée).
+- `scripts/mesure.js` : mesure du corpus étiqueté (`tests/corpus`, 149 fichiers, gardé en local et absent du dépôt).
 
 ## Tests
 
@@ -39,7 +40,7 @@ npm test
 node scripts/mesure.js
 ```
 
-`npm test` exécute 44 tests (moteurs, correcteur, assistant, qualité, historique). `scripts/bench.js` réécrit `public/bench-stats.js` : ne le lancer qu'en connaissance de cause.
+`npm test` exécute 70 tests. `scripts/bench.js` réécrit `public/bench-stats.js` : ne le lancer qu'en connaissance de cause.
 
 ## Sécurité
 
