@@ -48,6 +48,7 @@ test('optimisation IA : réponse tronquée, secret modifié, fichier trop long o
   await assert.rejects(appel(AVANT, api(entourer(AVANT), 'length')), /incomplète/);
   await assert.rejects(appel(AVANT, api(entourer('const a = "***MASQUE_9***";'))), /secret/);
   await assert.rejects(appel(AVANT, async () => ({ ok: false, status: 500 })), /indisponible/);
+  await assert.rejects(appel(AVANT, async () => ({ ok: false, status: 429 })), /saturés/);
   const long = api('INCHANGE');
   await assert.rejects(appel('a();\n'.repeat(10_000), long), /trop long/);
   assert.equal(long.envois.length, 0);
@@ -81,4 +82,11 @@ test('optimisation IA : readFileSync d\'une route remplacé par une lecture asyn
   assert.match(consigne, /readFileSync[\s\S]*asynchrone[\s\S]*erreur/);
   assert.equal(validerOptimisation(avant, propose, 'app.js').ok, true);
   assert.match(validerOptimisation(avant, sansErreur, 'app.js').raison, /erreurs/);
+
+  // Lecture sans catch au départ : le catch ajouté doit journaliser, la consigne le demande
+  const nu = route('', "  res.send(fs.readFileSync('c.txt', 'utf8'));");
+  const journalise = bon.replace('    res.status(500)', '    console.error(err);\n    res.status(500)');
+  assert.match(consigne, /catch ajouté[^.]*console\.error/);
+  assert.match(validerOptimisation(nu, bon, 'app.js').raison, /nouvelle alerte/);
+  assert.equal(validerOptimisation(nu, journalise, 'app.js').ok, true);
 });

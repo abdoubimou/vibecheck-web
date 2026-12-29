@@ -47,10 +47,10 @@ test('IA : bascule sur le modèle de secours', async () => {
   const modeles = [];
   const fetchImpl = async (url, options) => {
     modeles.push(JSON.parse(options.body).model);
-    return modeles.length === 1 ? { ok: false, status: 404 } : reponse([faille(1)]);
+    return modeles.length < 4 ? { ok: false, status: modeles.length === 1 ? 404 : 429 } : reponse([faille(1)]);
   };
   const suggestions = await completerAvecIA({ code: 'secours();' }, { fetchImpl, cle: 'test' });
-  assert.deepEqual(modeles, ['openai/gpt-oss-120b:free', 'openrouter/free']);
+  assert.deepEqual(modeles, ['particle-ai/particle-1:free', 'z-ai/glm-5.3:free', 'google/gemma-4-31b-it:free', 'openrouter/free']);
   assert.equal(suggestions.length, 1);
 });
 
